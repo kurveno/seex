@@ -418,7 +418,6 @@ pub(crate) fn sample_footprint() -> KiFootprint {
 }
 
 #[test]
-
 fn allegro_script_creates_shared_padstacks_and_pins() {
     let fp = build_allegro_footprint(&sample_footprint(), "c1_test", "U?");
     let script = &fp.script;
@@ -816,7 +815,6 @@ fn bodies_keep_their_shape_on_edges_without_pins() {
 }
 
 #[test]
-
 fn half_grid_symbols_move_as_a_whole() {
     // A two-pin header drawn on the 0.05" grid: both pins sit half a grid off.
     // The whole drawing moves, so the pins stay 0.1" apart and on the body.
