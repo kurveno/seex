@@ -33,12 +33,12 @@ fn kicad_merge_preserves_properties_and_rejects_conflicts_without_output() {
 #[test]
 fn resuming_monitoring_does_not_import_private_clipboard() {
     let mut state = crate::monitor::MonitorState::new();
-    state.set_monitoring(false);
-    assert!(!state.process_clipboard_change("C2040".into()));
-    state.set_monitoring(true);
-    assert!(!state.process_clipboard_change("C2040".into()));
+    state.set_monitoring_at(false, None);
+    assert!(!state.process_clipboard_read("C2040".into(), None));
+    state.set_monitoring_at(true, None);
+    assert!(!state.process_clipboard_read("C2040".into(), None));
     assert!(state.matched.is_empty());
-    assert!(state.process_clipboard_change("C4242".into()));
+    assert!(state.process_clipboard_read("C4242".into(), None));
     assert_eq!(state.get_unique_ids(), vec!["C4242"]);
 }
 
