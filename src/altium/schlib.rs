@@ -1179,7 +1179,10 @@ fn file_header_bytes(components: &[Component]) -> Vec<u8> {
     params.push("WEIGHT", schlib_weight(components).to_string());
     params.push("MINORVERSION", "2");
     params.push("FONTIDCOUNT", "1");
-    params.push("SIZE1", "4");
+    // The library's default text size, in points. It has to stay at 10: some Altium
+    // versions show a smaller value as 4pt, and the merged-library writer
+    // (`altium::merge` and `schlib_common`) already writes 10.
+    params.push("SIZE1", "10");
     params.push("FONTNAME1", "Times New Roman");
     params.push("USEMBCS", "T");
     params.push("ISBOC", "T");
@@ -2168,6 +2171,31 @@ mod tests {
         assert!(data_text.contains("|DESINTF=1|"));
         assert!(data_text.contains("|DESIMP0=1|"));
         assert!(data_text.contains("|RECORD=48"));
+    }
+
+    #[test]
+    fn writes_the_library_default_text_size_in_points() {
+        // Some Altium versions show the 4pt the header used to carry. 10pt matches
+        // `schlib_common` and the merged-library writer.
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("export_schlib_font_{timestamp}.SchLib"));
+        let component = build_component_from_payload(&sample_payload(), "TEST/COMP").unwrap();
+
+        super::write_schlib(&component, &path).unwrap();
+
+        let file = File::open(&path).unwrap();
+        let mut compound = cfb::CompoundFile::open(file).unwrap();
+        let mut header_stream = compound.open_stream("/FileHeader").unwrap();
+        let mut header = Vec::new();
+        header_stream.read_to_end(&mut header).unwrap();
+        let header_text = String::from_utf8_lossy(&header);
+
+        assert!(header_text.contains("|FONTIDCOUNT=1|"));
+        assert!(header_text.contains("|SIZE1=10|"));
+        assert!(header_text.contains("|FONTNAME1=Times New Roman|"));
     }
 
     #[test]
