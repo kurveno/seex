@@ -220,7 +220,9 @@ pub struct EePad {
     pub rotation: f64,
     pub hole_radius: Option<f64>,
     pub hole_length: Option<f64>, // For elliptical drills
-    pub points: String,           // For polygon pads
+    /// End points of an oval drill (`x1 y1 x2 y2`); their direction is the slot angle.
+    pub hole_points: String,
+    pub points: String, // For polygon pads
     pub layer_id: i32,
 }
 

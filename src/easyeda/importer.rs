@@ -824,6 +824,13 @@ impl FootprintImporter {
             None
         };
 
+        // Field 14 holds the two end points of an oval drill, in canvas coordinates.
+        let hole_points = if fields.len() > 14 {
+            fields[14].to_string()
+        } else {
+            String::new()
+        };
+
         Ok(EePad {
             number,
             shape,
@@ -834,6 +841,7 @@ impl FootprintImporter {
             rotation,
             hole_radius,
             hole_length,
+            hole_points,
             points,
             layer_id,
         })

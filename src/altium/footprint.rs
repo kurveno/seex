@@ -151,6 +151,9 @@ pub fn build_pcblib_from_payload_with_model(
                     hole_slot: hole_slot.max(hole),
                     hole_shape,
                     rotation,
+                    slot_rotation: value_f64(row.get(14))
+                        .filter(|value| value.is_finite())
+                        .map(normalize_angle),
                     layer_code,
                     shape,
                     polygon_points,
@@ -742,7 +745,9 @@ fn push_pad(
     let hole_type = map_pad_hole_type(&pad_raw.hole_shape);
     let hole_slot_length_raw = raw_from_mm(easy_units_to_mm(pad_raw.hole_slot));
     let hole_rotation = if hole_type == PAD_HOLE_SLOT {
-        slot_hole_rotation(rotation, width, height)
+        pad_raw
+            .slot_rotation
+            .unwrap_or_else(|| slot_hole_rotation(pad_raw.width, pad_raw.height))
     } else {
         rotation
     };
@@ -1140,9 +1145,9 @@ fn push_alignment_circle_tracks(component: &mut PcbComponent, layer: u8, circle:
     }
 }
 
-fn slot_hole_rotation(pad_rotation: f64, pad_width: f64, pad_height: f64) -> f64 {
-    let long_axis_offset = if pad_height > pad_width { 90.0 } else { 0.0 };
-    normalize_angle(pad_rotation + long_axis_offset)
+fn slot_hole_rotation(pad_width: f64, pad_height: f64) -> f64 {
+    // Without a slot angle from the source, run the slot along the pad's long axis.
+    if pad_height > pad_width { 90.0 } else { 0.0 }
 }
 
 fn row_f64(row: &[Value], index: usize, default: f64) -> f64 {
@@ -1454,6 +1459,10 @@ struct PadRaw {
     hole_slot: f64,
     hole_shape: String,
     rotation: f64,
+    /// Slot angle in the pad's own frame (0 = along the pad's X axis), as the source
+    /// stores it. Altium rotates the slot with the pad, so this must not include the pad
+    /// rotation itself (C17701683: adding it turned the shell slots 90 degrees).
+    slot_rotation: Option<f64>,
     layer_code: i32,
     shape: String,
     polygon_points: Option<Vec<RawPoint>>,
@@ -2340,6 +2349,36 @@ mod tests {
         assert_eq!(pad.hole_type, PAD_HOLE_SLOT);
         assert_eq!(pad.hole_size_raw, 236_220);
         assert_eq!(pad.hole_slot_length_raw, 590_550);
+        assert_eq!(pad.hole_rotation, 90.0);
+    }
+
+    #[test]
+    fn slot_angle_stays_in_the_pad_frame_when_the_pad_is_rotated() {
+        // C17701683 (DC jack), pads 2 and 3. Altium rotates a slot together with its
+        // pad, so the source angle (90, along the pad's long axis) has to be written
+        // as-is. Adding the pad rotation turned the shell slots across their pads and
+        // made them poke out of the copper.
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["PAD","e22",0,"",12,"2",-108.265,-0.005,180,["SLOT",118.11,31.496],["OVAL",55.118,149.606],[],-0.002,0.004,90,1,0,null,null,null,null,0]
+["PAD","e23",0,"",12,"3",-127.955,187.005,270,["SLOT",78.74,31.496],["OVAL",55.118,110.236],[],0.002,0.003,90,1,0,null,null,null,null,0]"#}});
+        let library = build_pcblib_from_payload(&payload, "DC-IN-TH", None).unwrap();
+        let pads = &library.components[0].pads;
+
+        assert_eq!(pads.len(), 2);
+        assert_eq!(pads[0].rotation, 180.0);
+        assert_eq!(pads[0].hole_rotation, 90.0);
+        assert_eq!(pads[1].rotation, 270.0);
+        assert_eq!(pads[1].hole_rotation, 90.0);
+    }
+
+    #[test]
+    fn slot_without_a_source_angle_runs_along_the_pad() {
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["PAD","e1",0,"",12,"1",0,0,90,["SLOT",78.74,31.496],["OVAL",55.118,110.236],[],0,0,null,1,0,null,null,null,null,0]"#}});
+        let library = build_pcblib_from_payload(&payload, "SLOT", None).unwrap();
+        let pad = &library.components[0].pads[0];
+
+        assert_eq!(pad.hole_type, PAD_HOLE_SLOT);
         assert_eq!(pad.hole_rotation, 90.0);
     }
 

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::easyeda::{ComponentData, EasyedaApi, FootprintImporter, SymbolImporter};
+use crate::easyeda::{ComponentData, EasyedaApi, EePad, FootprintImporter, SymbolImporter};
 use crate::error::Result;
 use crate::lceda::models::SearchItem;
 
@@ -374,7 +374,7 @@ fn fallback_footprint_rows(data: &ComponentData) -> Vec<Value> {
             [],
             0,
             0,
-            0,
+            slot_rotation_in_pad_frame(&pad),
             1
         ]));
     }
@@ -483,6 +483,32 @@ fn fallback_footprint_rows(data: &ComponentData) -> Vec<Value> {
 
 fn is_fallback_graphic_layer(layer_id: i32) -> bool {
     matches!(layer_id, 3 | 4 | 13 | 48 | 49 | 99)
+}
+
+/// Slot angle relative to the pad, from the two drill end points EasyEDA stores.
+///
+/// Altium rotates a slot together with its pad, so the angle has to be the one in the
+/// pad's own frame; taking the canvas angle would rotate a rotated pad's slot twice.
+/// Slots are symmetric, so the angle only matters modulo 180 degrees.
+fn slot_rotation_in_pad_frame(pad: &EePad) -> f64 {
+    if pad.hole_radius.is_none() || pad.hole_length.is_none() {
+        return 0.0;
+    }
+    let coords: Vec<f64> = pad
+        .hole_points
+        .split_whitespace()
+        .filter_map(|part| part.parse::<f64>().ok())
+        .collect();
+    if coords.len() < 4 {
+        return 0.0;
+    }
+    let dx = coords[2] - coords[0];
+    let dy = coords[3] - coords[1];
+    if dx.abs() < 1e-9 && dy.abs() < 1e-9 {
+        return 0.0;
+    }
+    let angle = dy.atan2(dx).to_degrees() - pad.rotation;
+    angle.rem_euclid(180.0)
 }
 
 fn scale_footprint_unit(value: f64) -> f64 {
@@ -609,6 +635,39 @@ mod tests {
             payload["result"]["model_3d"]["uri"].as_str(),
             Some("easyeda-step:model-uuid")
         );
+    }
+
+    #[test]
+    fn footprint_payload_carries_the_slot_angle_relative_to_its_pad() {
+        // A rotated pad with an oval drill: the slot runs along the pad's own axis, so
+        // the angle handed to the Altium writer must not include the pad rotation.
+        let mut data = sample_component_data();
+        data.package_detail = vec![
+            "PAD~OVAL~4000.888~2996.36~5.5118~11.0236~11~~3~1.5748~4003.6439 2996.36 3998.1321 2996.36~270~gge94~7.874~3998.526 2996.3597 4003.2504 2996.3597~Y~0~0~0.2~4000.8882,2996.3597".to_string(),
+            "PAD~OVAL~4002.857~3015.061~5.5118~14.9606~11~~2~1.5748~4002.857 3019.7854 4002.857 3010.3366~180~gge52~11.811~4002.8568 3010.7299 4002.8568 3019.3913~Y~0~0~0.2~4002.8568,3015.0606".to_string(),
+        ];
+        data.package_bbox_x = 4000.0;
+        data.package_bbox_y = 3000.0;
+
+        let rows = fallback_footprint_rows(&data);
+        let pads: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.as_array()
+                    .and_then(|row| row.first())
+                    .and_then(Value::as_str)
+                    == Some("PAD")
+            })
+            .collect();
+
+        assert_eq!(pads.len(), 2);
+        assert_eq!(pads[0][8].as_f64(), Some(270.0));
+        assert_eq!(pads[0][9][0].as_str(), Some("SLOT"));
+        // The drill end points run along X on the canvas, which is along the pad's long
+        // axis after the pad's own 270 degree rotation.
+        assert_eq!(pads[0][14].as_f64(), Some(90.0));
+        assert_eq!(pads[1][8].as_f64(), Some(180.0));
+        assert_eq!(pads[1][14].as_f64(), Some(90.0));
     }
 
     #[test]
