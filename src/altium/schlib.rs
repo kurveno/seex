@@ -21,6 +21,12 @@ const BODY_LINE_WIDTH_INDEX: i32 = 1;
 const GRAPHIC_LINE_WIDTH_INDEX: i32 = 1;
 const PIN_LENGTH_UNITS: f64 = 20.0;
 const MIN_INDUCTOR_PIN_LENGTH_UNITS: f64 = 10.0;
+/// How much of a symbol's drawing a closed outline has to cover before the pins may
+/// attach to it. A symbol can be drawn with one closed outline only because of a
+/// decoration, like the emitter arrow of a transistor: its bounds are then a small
+/// corner of the symbol, and pinning the pins to it stretched them right across the
+/// body (C124482, 2N3904). Real bodies cover a large part of their own drawing.
+const MIN_BODY_AREA_SHARE: f64 = 0.25;
 
 #[derive(Debug, Clone, Default)]
 pub struct SchlibMetadata {
@@ -1793,10 +1799,22 @@ impl PartRaw {
             .iter()
             .map(|(_, area)| *area)
             .fold(0.0_f64, f64::max);
+        let drawing_area = self
+            .graphics_bounds()
+            .map(|bounds| {
+                (bounds.max_x_units - bounds.min_x_units).abs()
+                    * (bounds.max_y_units - bounds.min_y_units).abs()
+            })
+            .unwrap_or(0.0);
         if largest_area > 0.0 {
             let mut body_bounds = common::OptionalBounds::default();
             for (bounds, area) in closed_polylines {
                 if area + 1e-9 < largest_area * 0.5 {
+                    continue;
+                }
+                // A closed outline that fills only a corner of the drawing is a
+                // decoration, not the body the pins end on.
+                if drawing_area > 0.0 && area + 1e-9 < drawing_area * MIN_BODY_AREA_SHARE {
                     continue;
                 }
                 body_bounds.update_x(bounds.min_x_units, bounds.max_x_units);
@@ -2322,6 +2340,54 @@ mod tests {
             right.length_raw,
             common::raw_from_symbol_units(super::MIN_INDUCTOR_PIN_LENGTH_UNITS)
         );
+    }
+
+    #[test]
+    fn transistor_arrow_does_not_shrink_the_pin_attachment_body() {
+        // C124482 (2N3904). Its only closed outline is the emitter arrow, which sits in
+        // one corner of the drawing. The pins used to attach to that corner, so the base
+        // pin crossed the base bar and the collector pin started inside the symbol and
+        // ran far past its tip.
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","SYMBOL","1.1"]
+["PART","2N3904BU.1",{"BBOX":[-0.5,-10.5,10.5,10.5]}]
+["PIN","e3",1,null,-10,0,10,0,null,0,0,1]
+["ATTR","e5","e3","NUMBER","2",false,false,0,-0.91498,0,"st4",0]
+["PIN","e7",1,null,10,20,10,270,null,0,0,1]
+["ATTR","e9","e7","NUMBER","3",false,false,9,8.08502,90,"st3",0]
+["PIN","e11",1,null,10,-20,10,90,null,0,0,1]
+["ATTR","e13","e11","NUMBER","1",false,false,9,-11.91498,90,"st4",0]
+["POLY","e15",[10,10,0,3],0,"st1",0]
+["POLY","e16",[0,-3,10,-10],0,"st1",0]
+["POLY","e17",[0,9,0,-9],0,"st1",0]
+["POLY","e18",[10,-10,7,-5,7,-5,4,-9,4,-9,10,-10],0,"st1",0]"#}});
+
+        let component = build_component_from_payload(&payload, "TEST/TRANSISTOR").unwrap();
+        let pin = |designator: &str| {
+            component
+                .pins
+                .iter()
+                .find(|pin| pin.designator == designator)
+                .unwrap()
+        };
+
+        // The base pin ends on the base bar at x = 0 and reaches back to x = -10.
+        assert_eq!(pin("2").location.x_raw, common::raw_from_symbol_units(0.0));
+        assert_eq!(pin("2").location.y_raw, 0);
+        assert_eq!(pin("2").length_raw, common::raw_from_symbol_units(10.0));
+        assert_eq!(pin("2").orientation, 2);
+
+        // Collector and emitter keep their 10 units as well, instead of growing to the
+        // arrow's corner (25 and 14 units before).
+        assert_eq!(pin("3").location.y_raw, common::raw_from_symbol_units(10.0));
+        assert_eq!(pin("3").length_raw, common::raw_from_symbol_units(10.0));
+        assert_eq!(pin("3").orientation, 1);
+        assert_eq!(
+            pin("1").location.y_raw,
+            common::raw_from_symbol_units(-10.0)
+        );
+        assert_eq!(pin("1").length_raw, common::raw_from_symbol_units(10.0));
+        assert_eq!(pin("1").orientation, 3);
+        assert_eq!(component.polylines.len(), 4);
     }
 
     #[test]

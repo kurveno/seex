@@ -1333,16 +1333,19 @@ fn append_path_arc_points(points: &mut Vec<RawPoint>, sweep_degrees: f64, end_x:
     }
 
     let radius = chord / (2.0 * sin_half.abs());
-    let center_distance = chord / (2.0 * tan_half.abs());
+    // The signed tangent is what keeps a major arc (>180 degrees) on the right side
+    // of its chord. With its magnitude the centre lands mirrored across the chord and
+    // the arc swings away from the footprint instead of around the body (C124482,
+    // TO-92: a 247-degree outline arc came out as a leaf-shaped loop below the part).
+    let center_distance = chord / (2.0 * tan_half);
     let mid_x = (start.x + end_x) / 2.0;
     let mid_y = (start.y + end_y) / 2.0;
     let unit_x = dx / chord;
     let unit_y = dy / chord;
     let left_x = -unit_y;
     let left_y = unit_x;
-    let direction = if sweep_degrees >= 0.0 { 1.0 } else { -1.0 };
-    let center_x = mid_x + left_x * center_distance * direction;
-    let center_y = mid_y + left_y * center_distance * direction;
+    let center_x = mid_x + left_x * center_distance;
+    let center_y = mid_y + left_y * center_distance;
     let start_angle = (start.y - center_y).atan2(start.x - center_x);
     let segments = ((sweep_abs / PATH_ARC_SEGMENT_DEGREES).ceil() as usize).max(1);
 
@@ -1634,7 +1637,22 @@ fn distance_to_segment(point: RawPoint, a: RawPoint, b: RawPoint) -> f64 {
 }
 
 fn pad_outline_region(pad: &PadRaw) -> Option<Vec<CoordPoint>> {
-    if map_pad_shape(&pad.shape, pad.width, pad.height) == PAD_SHAPE_ROUNDED_RECTANGLE {
+    let shape = map_pad_shape(&pad.shape, pad.width, pad.height);
+    // A round pad's outline is a circle. Falling through to the rectangular outline
+    // drew its bounding square on Mechanical 9, which shows up as a square behind the
+    // round pad (C17701683, DC jack: pad 1).
+    if shape == PAD_SHAPE_ROUND {
+        let radius = pad.width.min(pad.height) / 2.0;
+        if radius <= 0.0 {
+            return None;
+        }
+        let mut outline = circle_region(pad.x, pad.y, radius);
+        if let Some(first) = outline.first().copied() {
+            outline.push(first);
+        }
+        return Some(outline);
+    }
+    if shape == PAD_SHAPE_ROUNDED_RECTANGLE {
         return rounded_rect_pad_outline(
             pad.x,
             pad.y,
@@ -1919,7 +1937,7 @@ fn mask_region_layers(layer_code: i32, hole_mm: f64) -> Vec<(u8, &'static str)> 
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_CORNER_RADIUS_PERCENTAGE, ROUNDED_RECT_CORNER_SEGMENTS, RawPoint,
+        CIRCLE_SEGMENTS, DEFAULT_CORNER_RADIUS_PERCENTAGE, ROUNDED_RECT_CORNER_SEGMENTS, RawPoint,
         build_pcblib_from_payload, mask_region_layers, normalize_footprint_description,
         parse_path_raw_points, rectangular_pad_outline,
     };
@@ -2138,6 +2156,87 @@ mod tests {
         assert_eq!(library.models.len(), 1);
         assert_eq!(library.components[0].bodies.len(), 1);
         assert_eq!(library.models[0].name, "MODEL_FALLBACK.step");
+    }
+
+    #[test]
+    fn round_pad_outline_region_follows_the_pad_not_its_bounding_box() {
+        // C17701683 (DC jack): pad 1 is a 8.6614mm round pad. Its Mechanical 9 outline
+        // used to be the bounding square, which Altium drew as a square behind the pad.
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["PAD","e1",0,"",12,"1",127.955,-0.005,90,["ROUND",55.118,55.118],["ELLIPSE",86.614,86.614],[],0,0,0,1,0,null,null,null,null,0]"#}});
+        let library = build_pcblib_from_payload(&payload, "DC-IN-TH", None).unwrap();
+        let component = &library.components[0];
+        let outline = component
+            .regions
+            .iter()
+            .find(|region| region.layer == LAYER_MECHANICAL_9)
+            .expect("pad outline region")
+            .outline
+            .clone();
+
+        assert_eq!(outline.len(), CIRCLE_SEGMENTS + 1);
+        assert_eq!(outline.first(), outline.last());
+        let radius = 433_070.0;
+        for point in &outline {
+            let distance = (f64::from(point.x) - 1_279_550.0).hypot(f64::from(point.y) + 50.0);
+            assert!(
+                (distance - radius).abs() < 1.0,
+                "round pad outline vertex {point:?} is {distance} from the pad centre"
+            );
+        }
+    }
+
+    #[test]
+    fn major_path_arc_keeps_its_centre_on_the_footprint_side() {
+        // C124482 (TO-92): the silkscreen dome is a 247.66 degree arc from (78.915,
+        // -52.993) to (-78.919, -52.985). The centre has to stay at the footprint
+        // origin, so the arc rounds over the top of the part instead of looping away
+        // from it (the bug drew a 9.5mm radius circle centred 105.9mil below).
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["POLY","e7",0,"",3,10,[78.915,-52.993,"ARC",247.65749,-78.919,-52.985],0]"#}});
+        let library = build_pcblib_from_payload(&payload, "TO-92-3", None).unwrap();
+        let tracks = &library.components[0].tracks;
+
+        assert!(
+            tracks.len() > 8,
+            "the path arc is tessellated into segments"
+        );
+        let mut apex = f64::MIN;
+        for track in tracks {
+            for point in [track.start, track.end] {
+                let x = f64::from(point.x) / 10_000.0;
+                let y = f64::from(point.y) / 10_000.0;
+                assert!(
+                    x.hypot(y) <= 95.5,
+                    "arc point ({x}, {y}) left the 9.5mm circle around the footprint"
+                );
+                apex = apex.max(y);
+            }
+        }
+        assert!(
+            apex > 90.0,
+            "the dome has to rise to the top of the circle, not hang below the pads (apex {apex})"
+        );
+    }
+
+    #[test]
+    fn minor_path_arc_bulges_away_from_its_centre() {
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["POLY","e1",0,"",3,10,[0,0,"ARC",90,10,10],0]"#}});
+        let library = build_pcblib_from_payload(&payload, "ARC", None).unwrap();
+        let tracks = &library.components[0].tracks;
+
+        assert!(tracks.len() > 4);
+        for track in tracks {
+            for point in [track.start, track.end] {
+                let distance =
+                    (f64::from(point.x) / 10_000.0).hypot(f64::from(point.y) / 10_000.0 - 10.0);
+                assert!(
+                    (distance - 10.0).abs() < 0.5,
+                    "quarter arc point {point:?} is {distance} from the centre"
+                );
+            }
+        }
     }
 
     #[test]
