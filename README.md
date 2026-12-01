@@ -1,5 +1,3 @@
-# SeEx (Seek and Export)
-
 <div align="center">
   <img src="assets/icons/seex.svg" alt="SeEx Logo" width="200"/>
 </div>
@@ -177,9 +175,9 @@ cargo build --release
 
 整个项目的开发历程（按照时间线）：
 
-- `nlbn（Nice Library Bring now，谐音“拿来吧你”）`
+- `nlbn（Nice Library Bring now）`
   - 现已停止维护
-- `npnp（Normalize Pin Net Pad，谐音“牛批牛批”）`
+- `npnp（Normalize Pin Net Pad）`
   - 会持续维护（与 `seex` 互为姐妹项目）
 - `seex（seek and Export）`
   - 会持续维护（与 `npnp` 互为姐妹项目）

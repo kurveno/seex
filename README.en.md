@@ -1,5 +1,3 @@
-# SeEx (Seek and Export)
-
 <div align="center">
   <img src="assets/icons/seex.svg" alt="SeEx Logo" width="200"/>
 </div>
@@ -177,9 +175,9 @@ The executable is written to `target/release/seex.exe`.
 
 The project history, in chronological order:
 
-- `nlbn` (Nice Library Bring now, a pun on "拿来吧你")
+- `nlbn` (Nice Library Bring Now)
   - no longer maintained
-- `npnp` (Normalize Pin Net Pad, a pun on "牛批牛批")
+- `npnp` (Normalize Pin Net Pad)
   - still maintained (a sister project of `seex`)
 - `seex` (Seek and Export)
   - still maintained (a sister project of `npnp`)
