@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cfb::CompoundFile;
@@ -990,11 +991,21 @@ fn decode_single_byte_text(data: &[u8]) -> String {
 }
 
 fn temp_path(prefix: &str, extension: &str) -> PathBuf {
+    // The clock alone is not enough for a scratch file: macOS resolves `SystemTime` to
+    // microseconds, so two callers in the same microsecond got the same path and wrote
+    // over each other's file (one read it while the other was still writing, which surfaced
+    // as "malformed directory" and "no such file" in the custom-pad tests). The sequence
+    // makes every call unique inside the process and the pid outside it.
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    std::env::temp_dir().join(format!("{prefix}_{timestamp}.{extension}"))
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "{prefix}_{}_{timestamp}_{sequence}.{extension}",
+        std::process::id()
+    ))
 }
 
 fn collect_sections<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -1451,6 +1462,17 @@ fn encode_utf8_parameter_value(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scratch_paths_stay_unique_without_a_nanosecond_clock() {
+        // macOS resolves the clock to microseconds, so consecutive calls can report the
+        // same timestamp. Sharing a scratch file made two parallel custom-pad tests clobber
+        // each other, which failed the release build on macOS.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..1_000 {
+            let path = temp_path("seex-scratch", "tmp");
+            assert!(seen.insert(path), "each call gets its own scratch path");
+        }
+    }
     use super::{
         normalize_lcsc_id, pcblib_records_from_library, read_pcblib_records, read_schlib_records,
         schlib_file_header_bytes, schlib_record_from_component, schlib_storage_bytes,
