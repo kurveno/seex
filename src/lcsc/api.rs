@@ -8,6 +8,7 @@ use crate::lcsc::{LcscProduct, LcscProperty};
 
 const PRODUCT_DETAIL_BASE: &str = "https://www.lcsc.com/product-detail";
 const OPTIONAL_METADATA_TIMEOUT: Duration = Duration::from_secs(5);
+const CATEGORY_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub struct LcscClient {
@@ -47,6 +48,19 @@ impl LcscClient {
         parse_product_json_ld(&html).ok_or_else(|| {
             AppError::InvalidResponse(format!("LCSC English product metadata not found for {id}"))
         })
+    }
+
+    /// The LCSC catalogue category ("Relays/Signal Relays", ...). It decides which
+    /// library a part goes to, so a slow page gets more time and a second try.
+    pub async fn product_category(&self, lcsc_id: &str) -> Option<String> {
+        for _ in 0..2 {
+            match tokio::time::timeout(CATEGORY_TIMEOUT, self.product_detail(lcsc_id)).await {
+                Ok(Ok(product)) => return product.category,
+                Ok(Err(AppError::InvalidResponse(_))) => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     pub async fn product_detail_optional(&self, lcsc_id: &str) -> Option<LcscProduct> {

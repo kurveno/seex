@@ -21,6 +21,9 @@ pub struct ComponentData {
     /// EasyEDA package name (`c_para.package`), e.g. `SOT-23-5_L2.9-W1.6-P0.95-LS2.8-BR`.
     #[serde(default)]
     pub package: String,
+    /// Nominal value (`c_para.Value`), e.g. `10kΩ`; empty for most ICs.
+    #[serde(default)]
+    pub value: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,12 +42,12 @@ pub struct Model3dInfo {
     /// Consumers convert it into their own frame with `crate::util::model_rotation_z`.
     #[serde(default)]
     pub rotation_z: f64,
-    /// Where EasyEDA places the model on the footprint (the `outline3D` node).
+    /// Where EasyEDA places the model on the footprint (from the `outline3D` SVGNODE).
     #[serde(default)]
     pub placement: Option<ModelPlacement>,
 }
 
-/// EasyEDA 3D model placement, in EasyEDA canvas units (1 px = 10 mil, Y down).
+/// EasyEDA 3D model placement, in EasyEDA canvas units (1 px = 10 mil, y down).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ModelPlacement {
     /// Model centre (`c_origin`).
@@ -52,7 +55,7 @@ pub struct ModelPlacement {
     pub origin_y: f64,
     /// Height of the model bottom above the board (`z`).
     pub z: f64,
-    /// Rotation about x, y and z in degrees (`c_rotation`).
+    /// Rotation about x, y, z in degrees (`c_rotation`).
     pub rotation: [f64; 3],
 }
 
@@ -154,6 +157,9 @@ pub struct EeArc {
     pub start_angle: f64,
     pub end_angle: f64,
     pub stroke_width: f64,
+    /// Start, middle and end exactly as drawn, for arcs given as SVG paths
+    /// (the centre and radius above only approximate an elliptical one).
+    pub points: Option<[(f64, f64); 3]>,
 }
 
 #[derive(Debug, Clone)]

@@ -1,6 +1,7 @@
 pub mod api;
 pub mod importer;
 pub mod models;
+pub mod step_logo;
 pub mod svg_parser;
 
 pub use api::EasyedaApi;

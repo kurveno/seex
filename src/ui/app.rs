@@ -22,6 +22,7 @@ use crate::config::{AppConfig, ExportConfig, MonitorConfig};
 use crate::monitor::{MonitorHandle, MonitorState};
 use crate::ui::fonts::FontSlot;
 use crate::ui::locale::{self, Lang};
+use crate::ui::preview::PreviewUi;
 use crate::ui::{components, fonts, theme};
 
 pub const PATTERN_QUICK: &str = "regex:(?m)^(C\\d{3,})$";
@@ -41,6 +42,7 @@ pub enum Page {
     Export,
     More,
     Font,
+    Cadence,
 }
 
 /// Every text box the pages own, created the first time a page asks for it.
@@ -53,6 +55,16 @@ pub enum InputSlot {
     StrokeHex,
     FillHex,
     FontSearch,
+    CadenceRoot,
+    AllegroProduct,
+    /// Capture symbol library (`.olb` file or folder).
+    CadenceOlb,
+    /// Allegro footprint folder (`.dra` / `.psm`).
+    CadenceFootprints,
+    /// Allegro padstack folder (`.pad`).
+    CadencePadstacks,
+    /// STEP model folder.
+    CadenceModels,
 }
 
 pub enum ManualImportStatus {
@@ -113,7 +125,61 @@ pub struct GitHubRelease {
 #[derive(Clone, Copy)]
 pub enum FileDialogKind {
     SaveCsv,
+    /// The folder the Export page writes into.
     PickFolder,
+    /// A folder for one of the Cadence output locations.
+    PickCadenceFolder(PathField),
+    /// An existing Capture library to merge the symbols into.
+    PickOlb,
+}
+
+/// The four output locations of a Cadence export.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PathField {
+    Symbols,
+    Footprints,
+    Padstacks,
+    Models,
+}
+
+impl PathField {
+    pub fn input_slot(self) -> InputSlot {
+        match self {
+            PathField::Symbols => InputSlot::CadenceOlb,
+            PathField::Footprints => InputSlot::CadenceFootprints,
+            PathField::Padstacks => InputSlot::CadencePadstacks,
+            PathField::Models => InputSlot::CadenceModels,
+        }
+    }
+
+    fn of_slot(slot: InputSlot) -> Option<Self> {
+        match slot {
+            InputSlot::CadenceOlb => Some(PathField::Symbols),
+            InputSlot::CadenceFootprints => Some(PathField::Footprints),
+            InputSlot::CadencePadstacks => Some(PathField::Padstacks),
+            InputSlot::CadenceModels => Some(PathField::Models),
+            _ => None,
+        }
+    }
+
+    /// The value a picked folder gives the field.
+    fn value_for_folder(self, folder: &str) -> String {
+        match self {
+            PathField::Symbols => crate::cadence::olb_in_folder(folder),
+            _ => folder.trim().trim_end_matches(['/', '\\']).to_string(),
+        }
+    }
+
+    /// Writes `value` into the state this field stands for.
+    pub fn store(self, state: &mut MonitorState, value: &str) {
+        let value = value.trim().trim_matches('"').trim().to_string();
+        match self {
+            PathField::Symbols => state.export_cadence_olb = value,
+            PathField::Footprints => state.export_cadence_footprint_dir = value,
+            PathField::Padstacks => state.export_cadence_padstack_dir = value,
+            PathField::Models => state.export_cadence_model_dir = value,
+        }
+    }
 }
 
 pub struct FileDialogResult {
@@ -207,6 +273,17 @@ pub struct SeexUi {
     pub font_names: Vec<String>,
     /// The face used for timestamps and other monospaced text.
     pub mono_family: SharedString,
+    /// The part the Cadence page previews.
+    pub selected: Option<String>,
+    pub parts_clear_confirm: bool,
+    /// The "add parts" box on the Cadence page.
+    pub parts_input: Entity<TextareaState>,
+    pub parts_import_status: Option<usize>,
+    pub preview: PreviewUi,
+    pub show_export_details: bool,
+    /// Values picked in a dialog, waiting to be written into their text boxes
+    /// (which needs a `Window`).
+    pub pending_inputs: Vec<(InputSlot, String)>,
 }
 
 pub fn app_title() -> String {
@@ -422,6 +499,13 @@ impl SeexUi {
                 .placeholder(locale::t("Example: C2040, C42", "示例：C2040, C42"))
         });
 
+        let parts_input = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(locale::t(
+                "Paste LCSC numbers, e.g. C2040 C25744",
+                "粘贴立创编号，例如 C2040 C25744",
+            ))
+        });
+
         let (donation_code, donation_aspect) = load_donation(
             include_bytes!("../../assets/donate/donation_code.png").to_vec(),
             ImageFormat::Png,
@@ -491,6 +575,13 @@ impl SeexUi {
             font_picker: None,
             font_names,
             mono_family,
+            selected: None,
+            parts_clear_confirm: false,
+            parts_input,
+            parts_import_status: None,
+            preview: PreviewUi::new(),
+            show_export_details: false,
+            pending_inputs: Vec::new(),
         }
     }
 
@@ -670,6 +761,36 @@ impl SeexUi {
                 self.schematic_fill_hex.clone(),
             ),
             InputSlot::FontSearch => (locale::t("Search fonts", "搜索字体"), String::new()),
+            InputSlot::CadenceRoot => (
+                locale::t(
+                    "Auto-detect, e.g. D:\\Cadence\\SPB_26.1",
+                    "自动检测，例如 D:\\Cadence\\SPB_26.1",
+                ),
+                field(|state| state.export_cadence_root.clone()),
+            ),
+            InputSlot::AllegroProduct => (
+                locale::t("Last used", "上次使用"),
+                field(|state| state.export_allegro_product.clone()),
+            ),
+            InputSlot::CadenceOlb => (
+                locale::t(
+                    "e.g. D:\\Libs\\symbols\\Cadence_User_Libs.olb",
+                    "例如 D:\\Libs\\symbols\\Cadence_User_Libs.olb",
+                ),
+                field(|state| state.export_cadence_olb.clone()),
+            ),
+            InputSlot::CadenceFootprints => (
+                locale::t("e.g. D:\\Libs\\footprints", "例如 D:\\Libs\\footprints"),
+                field(|state| state.export_cadence_footprint_dir.clone()),
+            ),
+            InputSlot::CadencePadstacks => (
+                locale::t("e.g. D:\\Libs\\padstacks", "例如 D:\\Libs\\padstacks"),
+                field(|state| state.export_cadence_padstack_dir.clone()),
+            ),
+            InputSlot::CadenceModels => (
+                locale::t("e.g. D:\\Libs\\3D_Models", "例如 D:\\Libs\\3D_Models"),
+                field(|state| state.export_cadence_model_dir.clone()),
+            ),
         }
     }
 
@@ -685,6 +806,25 @@ impl SeexUi {
             InputSlot::ExportPath => {
                 if let Ok(mut state) = self.state.lock() {
                     state.export_output_path = crate::monitor::normalize_path_string(&value);
+                }
+            }
+            InputSlot::CadenceRoot => {
+                if let Ok(mut state) = self.state.lock() {
+                    state.export_cadence_root = value.trim().to_string();
+                }
+            }
+            InputSlot::AllegroProduct => {
+                if let Ok(mut state) = self.state.lock() {
+                    state.export_allegro_product = value.trim().to_string();
+                }
+            }
+            InputSlot::CadenceOlb
+            | InputSlot::CadenceFootprints
+            | InputSlot::CadencePadstacks
+            | InputSlot::CadenceModels => {
+                if let (Some(field), Ok(mut state)) = (PathField::of_slot(slot), self.state.lock())
+                {
+                    field.store(&mut state, &value);
                 }
             }
             InputSlot::LibraryName => {
@@ -732,6 +872,15 @@ impl SeexUi {
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.poll_file_dialog() {
             cx.notify();
+        }
+        self.preview.loader.poll();
+        let request = self
+            .state
+            .lock()
+            .ok()
+            .map(|state| crate::ui::pages::cadence::cadence_request(&state, self, Vec::new()));
+        if let Some(request) = request {
+            self.preview.loader.sync_settings(&request);
         }
         self.process_config_save();
         self.sync_system_theme(cx);
@@ -853,7 +1002,12 @@ impl SeexUi {
                     .add_filter("CSV", &["csv"])
                     .set_file_name("matched.csv")
                     .save_file(),
-                FileDialogKind::PickFolder => rfd::FileDialog::new().pick_folder(),
+                FileDialogKind::PickFolder | FileDialogKind::PickCadenceFolder(_) => {
+                    rfd::FileDialog::new().pick_folder()
+                }
+                FileDialogKind::PickOlb => rfd::FileDialog::new()
+                    .add_filter("OrCAD Capture library", &["olb", "OLB"])
+                    .pick_file(),
             };
             let _ = sender.send(FileDialogResult { kind, path });
         });
@@ -874,28 +1028,44 @@ impl SeexUi {
         }
 
         let mut applied = false;
+        let mut picked = Vec::new();
         while let Ok(result) = self.file_dialog_rx.try_recv() {
             self.file_dialog_running = false;
             self.file_dialog_start_time = None;
             if let Some(path) = result.path {
                 let path = crate::monitor::normalize_path_string(&path.to_string_lossy());
-                let slot = match result.kind {
-                    FileDialogKind::SaveCsv => InputSlot::MatchedPath,
-                    FileDialogKind::PickFolder => InputSlot::ExportPath,
-                };
+                let mut refreshed = None;
                 if let Ok(mut state) = self.state.lock() {
                     match result.kind {
-                        FileDialogKind::SaveCsv => state.set_matched_save_path(path),
-                        FileDialogKind::PickFolder => state.set_export_output_path(path),
+                        FileDialogKind::SaveCsv => {
+                            state.set_matched_save_path(path);
+                            refreshed = Some(InputSlot::MatchedPath);
+                        }
+                        FileDialogKind::PickFolder => {
+                            state.set_export_output_path(path);
+                            refreshed = Some(InputSlot::ExportPath);
+                        }
+                        FileDialogKind::PickCadenceFolder(field) => {
+                            let value = field.value_for_folder(&path);
+                            field.store(&mut state, &value);
+                            picked.push((field.input_slot(), value));
+                        }
+                        FileDialogKind::PickOlb => {
+                            PathField::Symbols.store(&mut state, &path);
+                            picked.push((InputSlot::CadenceOlb, path));
+                        }
                     }
                 }
                 // Drop the cached box so the next frame seeds it from the value
                 // that was just set, instead of showing the previous folder.
-                self.inputs.remove(&slot);
+                if let Some(slot) = refreshed {
+                    self.inputs.remove(&slot);
+                }
                 applied = true;
                 self.mark_config_dirty();
             }
         }
+        self.pending_inputs.extend(picked);
         applied
     }
 
@@ -952,6 +1122,16 @@ impl SeexUi {
     /// placeholders are baked in when a box is created, so switching language
     /// has to push new ones, or a box keeps the language it was born in.
     pub fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.parts_input.update(cx, |state, cx| {
+            state.set_placeholder(
+                locale::t(
+                    "Paste LCSC numbers, e.g. C2040 C25744",
+                    "粘贴立创编号，例如 C2040 C25744",
+                ),
+                window,
+                cx,
+            );
+        });
         self.import_input.update(cx, |state, cx| {
             state.set_placeholder(
                 locale::t("Example: C2040, C42", "示例：C2040, C42"),
@@ -965,6 +1145,32 @@ impl SeexUi {
             (InputSlot::LibraryName, "Library name", "库名称"),
             (InputSlot::Parallel, "Parallel jobs", "并行任务数"),
             (InputSlot::FontSearch, "Search fonts", "搜索字体"),
+            (InputSlot::AllegroProduct, "Last used", "上次使用"),
+            (
+                InputSlot::CadenceRoot,
+                "Auto-detect, e.g. D:\\Cadence\\SPB_26.1",
+                "自动检测，例如 D:\\Cadence\\SPB_26.1",
+            ),
+            (
+                InputSlot::CadenceOlb,
+                "e.g. D:\\Libs\\symbols\\Cadence_User_Libs.olb",
+                "例如 D:\\Libs\\symbols\\Cadence_User_Libs.olb",
+            ),
+            (
+                InputSlot::CadenceFootprints,
+                "e.g. D:\\Libs\\footprints",
+                "例如 D:\\Libs\\footprints",
+            ),
+            (
+                InputSlot::CadencePadstacks,
+                "e.g. D:\\Libs\\padstacks",
+                "例如 D:\\Libs\\padstacks",
+            ),
+            (
+                InputSlot::CadenceModels,
+                "e.g. D:\\Libs\\3D_Models",
+                "例如 D:\\Libs\\3D_Models",
+            ),
         ] {
             if let Some(entity) = self.inputs.get(&slot).cloned() {
                 entity.update(cx, |state, cx| {
@@ -1034,6 +1240,7 @@ impl SeexUi {
                         locale::t("Language & Font", "语言与字体"),
                         cx,
                     ))
+                    .child(self.nav_item(Page::Cadence, "Cadence", cx))
                     .child(self.nav_item(Page::Libraries, locale::t("Libraries", "库管理"), cx))
                     .child(self.nav_item(Page::More, locale::t("More", "更多"), cx)),
             )
@@ -1114,6 +1321,7 @@ impl SeexUi {
             Page::Export => self.export_page(window, cx),
             Page::More => self.more_page(cx),
             Page::Font => self.font_page(window, cx),
+            Page::Cadence => self.cadence_page(window, cx),
         };
 
         // A flex column, not the block default: a page that fills the space it
@@ -1302,6 +1510,14 @@ pub fn apply_config_to_state(config: &AppConfig, state: &mut MonitorState) {
     state.set_export_continue_on_error(config.export.continue_on_error);
     state.set_export_lcsc_english(config.export.lcsc_english);
     state.set_export_force(config.export.force);
+    state.export_cadence_root = config.export.cadence_root.trim().to_string();
+    state.export_allegro_product = config.export.allegro_product.trim().to_string();
+    state.export_cadence_olb = config.export.cadence_olb.trim().to_string();
+    state.export_cadence_footprint_dir = config.export.cadence_footprint_dir.trim().to_string();
+    state.export_cadence_padstack_dir = config.export.cadence_padstack_dir.trim().to_string();
+    state.export_cadence_model_dir = config.export.cadence_model_dir.trim().to_string();
+    state.export_cadence_keep_model_logo = config.export.cadence_keep_model_logo;
+    state.export_cadence_new_library = config.export.cadence_new_library;
     state.set_export_remove_model_logo(config.export.remove_model_logo);
     state.set_matched_save_path(config.monitor.matched_save_path.clone());
     state.set_bom_language(config.monitor.bom_language.clone());
@@ -1333,6 +1549,14 @@ pub fn snapshot_config(
             force: state.export_force,
             schematic_stroke_color,
             schematic_fill_color,
+            cadence_root: state.export_cadence_root.clone(),
+            allegro_product: state.export_allegro_product.clone(),
+            cadence_olb: state.export_cadence_olb.clone(),
+            cadence_footprint_dir: state.export_cadence_footprint_dir.clone(),
+            cadence_padstack_dir: state.export_cadence_padstack_dir.clone(),
+            cadence_model_dir: state.export_cadence_model_dir.clone(),
+            cadence_keep_model_logo: state.export_cadence_keep_model_logo,
+            cadence_new_library: state.export_cadence_new_library,
             remove_model_logo: state.export_remove_model_logo,
         },
         monitor: MonitorConfig {

@@ -217,6 +217,19 @@ fn convert_symbol_unit(
     // EeArc has center (x, y), radius, start_angle, end_angle
     // KiArc needs start, mid, and end points
     for ee_arc in &ee_symbol.arcs {
+        if let Some(points) = ee_arc.points {
+            let [(sx, sy), (mx, my), (ex, ey)] = points.map(|(x, y)| (x - bbox_x, bbox_y - y));
+            geometry.arcs.push(kicad::SymbolKiArc {
+                start_x: sx,
+                start_y: sy,
+                mid_x: mx,
+                mid_y: my,
+                end_x: ex,
+                end_y: ey,
+                stroke_width: ee_arc.stroke_width,
+            });
+            continue;
+        }
         // Convert angles from degrees to radians
         let start_angle_rad = ee_arc.start_angle.to_radians();
         let end_angle_rad = ee_arc.end_angle.to_radians();

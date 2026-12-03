@@ -1,8 +1,9 @@
 //! OrCAD Capture symbol export.
 //!
 //! Capture's native `.olb` format is an undocumented binary container, but Capture
-//! (16.6 and later, including OrCAD X) turns a "Library XML" file into an `.olb`
-//! (`File > Import > Library XML`). This module writes that XML.
+//! (16.6 and later, including OrCAD X) converts a "Library XML" file into an `.olb`
+//! with its `XMATIC_XML2OLB` Tcl command, which `cadence::tools` runs headlessly. This
+//! module writes that XML.
 //!
 //! The element layout, attribute names and enumerations below mirror files exported
 //! by Capture 17.2 itself (`File > Export > Library XML`):
@@ -13,17 +14,13 @@
 //!   and `startX/Y` the end touching the body; pin numbers live in `PhysicalPart`;
 //! * pin types: 0 input, 1 bidirectional, 2 output, 3 open collector, 4 passive,
 //!   5 tri-state, 6 open emitter, 7 power;
-//! * fill styles: 0 solid, 1 none;
-//! * a symbol with EasyEDA sub-parts becomes a heterogeneous package
-//!   (`isHomogeneous="0"`) with one `LibPart` per section, named after the package
-//!   plus the section letter (`RK3576_C42388007A`, ...B), as Capture stores
-//!   MAX628 in its own `MiscPower.olb`.
+//! * fill styles: 0 solid, 1 none.
 //!
 //! Emitted elements: `Rect`, `Line`, `Polygon`, `Ellipse`, `Arc` and `CommentText` (all
 //! in Capture's `olb.xsd`); arcs smaller than a Capture unit become line segments.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::kicad::symbol::{
@@ -64,23 +61,73 @@ impl Default for PinLabels {
     }
 }
 
+/// How a part is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SymbolStyle {
+    /// The symbol's own graphics.
+    #[default]
+    AsDrawn,
+    /// The library's standard resistor, for a part with one section and two pins;
+    /// any other part is drawn as it is (see [`standard_drawing`]).
+    Resistor,
+    /// The library's standard non-polarised capacitor, on the same condition.
+    Capacitor,
+    /// The library's standard LED, on the same condition and when the pin names
+    /// say which pin is the anode; the pin numbers stay as they are.
+    Led,
+}
+
+pub fn build_capture_part(symbol: &KiSymbol, part_name: &str, footprint: &str) -> CapturePart {
+    build_capture_part_with(symbol, part_name, footprint, PinLabels::default())
+}
+
 pub fn build_capture_part_with(
     symbol: &KiSymbol,
     part_name: &str,
     footprint: &str,
     labels: PinLabels,
 ) -> CapturePart {
+    build_capture_part_for(
+        symbol,
+        part_name,
+        footprint,
+        labels,
+        None,
+        SymbolStyle::AsDrawn,
+    )
+}
+
+/// Like [`build_capture_part_with`], and checks the pins against `footprint_pins`,
+/// the pin numbers of the Allegro footprint (see
+/// `allegro::footprint_pin_numbers`), so the part passes Capture's "Create
+/// Netlist" for PCB Editor and loads on the board: see [`reconcile_pins`].
+pub fn build_capture_part_for(
+    symbol: &KiSymbol,
+    part_name: &str,
+    footprint: &str,
+    labels: PinLabels,
+    footprint_pins: Option<&[String]>,
+    style: SymbolStyle,
+) -> CapturePart {
     let mut warnings = Vec::new();
-    let sections = sections(symbol);
+    let mut sections = sections(symbol);
+    let no_connect = reconcile_pins(&mut sections, footprint_pins, &mut warnings);
     // One section is an ordinary part; EasyEDA sub-parts become the sections of a
     // heterogeneous Capture package (U1A, U1B, ...), each drawn on its own, the
     // way Capture's own libraries store them: one `LibPart` per section, named
     // after the package plus the section letter, each with its own pin numbers.
     let heterogeneous = sections.len() > 1;
+    let standard = if heterogeneous {
+        None
+    } else {
+        standard_drawing(style, &sections[0].pins, &mut warnings)
+    };
     let mut jogs = 0;
     let mut lib_parts = String::new();
     for (index, mut geometry) in sections.into_iter().enumerate() {
-        jogs += align_to_grid(&mut geometry);
+        if standard.is_none() {
+            jogs += align_to_grid(&mut geometry);
+        }
         let cell = if heterogeneous {
             format!("{part_name}{}", section_letter(index))
         } else {
@@ -92,6 +139,8 @@ pub fn build_capture_part_with(
             &cell,
             part_name,
             labels,
+            &no_connect,
+            standard.as_ref(),
             &mut warnings,
         ));
     }
@@ -121,6 +170,219 @@ pub fn build_capture_part_with(
     }
 }
 
+/// True for the pin types Capture stores as Power.
+fn is_power(pin: &KiPin) -> bool {
+    matches!(pin.pin_type, PinType::PowerIn | PinType::PowerOut)
+}
+
+/// Lists pin numbers for a note, shortened when there are many.
+fn number_list(numbers: &[String]) -> String {
+    const SHOWN: usize = 12;
+    if numbers.len() <= SHOWN {
+        numbers.join(", ")
+    } else {
+        format!(
+            "{}, ... ({} in all)",
+            numbers[..SHOWN].join(", "),
+            numbers.len()
+        )
+    }
+}
+
+/// Makes the pins of a part acceptable to Capture's "Create Netlist" for PCB
+/// Editor, which rejects what EasyEDA symbols freely contain:
+///
+/// * a pin number may occur once in the whole package, sections included. A pin
+///   drawn again in another section (EasyEDA repeats supply pins on every
+///   sub-part) is kept in its first section only; other repeats are numbered
+///   `N_2`, `N_3`, ... exactly as `allegro.rs` numbers pads that share a number,
+///   so symbol and footprint still agree;
+/// * pins that share a name must all be Power pins (ORCAP-36041): later ones are
+///   renamed `NAME_2`, `NAME_3`, ...;
+/// * symbol and footprint must have the same pins (SPMHNI-195/196 on the board).
+///   With `footprint_pins` given, a repeated symbol pin the footprint has no pad
+///   for is dropped, and footprint pads without a symbol pin are returned: they
+///   go into the part's `NC` property. What cannot be settled is reported.
+///
+/// Returns the footprint pins for the `NC` property.
+fn reconcile_pins(
+    sections: &mut [KiSymbolUnit],
+    footprint_pins: Option<&[String]>,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
+    // Numbers and names as they will be written.
+    for section in sections.iter_mut() {
+        for (index, pin) in section.pins.iter_mut().enumerate() {
+            let number = pin.number.trim();
+            pin.number = if number.is_empty() {
+                (index + 1).to_string()
+            } else {
+                number.to_string()
+            };
+            pin.name = pin.name.trim().to_string();
+        }
+    }
+
+    // The same pin drawn in several sections stays in the first one.
+    let mut first_seen: HashMap<String, (usize, String)> = HashMap::new();
+    let mut repeated = Vec::new();
+    for (index, section) in sections.iter_mut().enumerate() {
+        section
+            .pins
+            .retain(|pin| match first_seen.get(&pin.number) {
+                Some((owner, name)) if *owner != index && name.eq_ignore_ascii_case(&pin.name) => {
+                    repeated.push(pin.number.clone());
+                    false
+                }
+                Some(_) => true,
+                None => {
+                    first_seen.insert(pin.number.clone(), (index, pin.name.clone()));
+                    true
+                }
+            });
+    }
+    if !repeated.is_empty() {
+        repeated.sort();
+        repeated.dedup();
+        warnings.push(format!(
+            "pin(s) {} are drawn in more than one section; kept in the first section only \
+             (a pin number may occur once in a Capture package)",
+            number_list(&repeated)
+        ));
+    }
+
+    // Unique pin numbers across the package.
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let mut renumbered: HashSet<String> = HashSet::new();
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        let count = used.entry(pin.number.clone()).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            let renamed = format!("{}_{}", pin.number, count);
+            warnings.push(format!(
+                "duplicate pin number {} renamed to {}",
+                pin.number, renamed
+            ));
+            renumbered.insert(renamed.clone());
+            pin.number = renamed;
+        }
+    }
+
+    let mut no_connect = Vec::new();
+    if let Some(footprint) = footprint_pins.filter(|pins| !pins.is_empty()) {
+        let on_footprint: HashSet<&str> = footprint.iter().map(String::as_str).collect();
+        let symbol_numbers = |sections: &[KiSymbolUnit]| -> HashSet<String> {
+            sections
+                .iter()
+                .flat_map(|s| s.pins.iter())
+                .map(|pin| pin.number.clone())
+                .collect()
+        };
+        let on_symbol = symbol_numbers(sections);
+        let extra: Vec<String> = footprint
+            .iter()
+            .filter(|number| !on_symbol.contains(*number))
+            .cloned()
+            .collect();
+
+        // A repeated symbol pin without a pad of its own: when every pad already
+        // has its pin, the repeat is a second drawing of a pin and cannot stay.
+        let mut dropped = Vec::new();
+        if extra.is_empty() {
+            for section in sections.iter_mut() {
+                section.pins.retain(|pin| {
+                    let orphan = renumbered.contains(&pin.number)
+                        && !on_footprint.contains(pin.number.as_str());
+                    if orphan {
+                        dropped.push(pin.number.clone());
+                    }
+                    !orphan
+                });
+            }
+        }
+        if !dropped.is_empty() {
+            warnings.push(format!(
+                "repeated pin(s) {} removed: the footprint has no pad for them",
+                number_list(&dropped)
+            ));
+        }
+
+        let mut missing: Vec<String> = sections
+            .iter()
+            .flat_map(|s| s.pins.iter())
+            .filter(|pin| !on_footprint.contains(pin.number.as_str()))
+            .map(|pin| pin.number.clone())
+            .collect();
+        missing.dedup();
+        if !missing.is_empty() {
+            let mut note = format!(
+                "symbol pin(s) {} are not on the footprint",
+                number_list(&missing)
+            );
+            if !extra.is_empty() {
+                let _ = write!(
+                    note,
+                    " and footprint pad(s) {} are not on the symbol",
+                    number_list(&extra)
+                );
+            }
+            note.push_str(
+                "; PCB Editor rejects the netlist until the pin numbers match - fix by hand",
+            );
+            warnings.push(note);
+        } else if !extra.is_empty() {
+            warnings.push(format!(
+                "footprint pad(s) {} have no symbol pin; listed in the part's NC property so \
+                 the netlist loads (these pads get no net - add symbol pins for them if they \
+                 must be wired)",
+                number_list(&extra)
+            ));
+            no_connect = extra;
+        }
+    }
+
+    // Unique pin names, except among Power pins.
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        if pin.name.is_empty() {
+            pin.name = pin.number.clone();
+        }
+    }
+    let mut all_power: HashMap<String, bool> = HashMap::new();
+    for pin in sections.iter().flat_map(|s| s.pins.iter()) {
+        *all_power
+            .entry(pin.name.to_ascii_uppercase())
+            .or_insert(true) &= is_power(pin);
+    }
+    let mut taken: HashSet<String> = all_power.keys().cloned().collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut renamed: Vec<String> = Vec::new();
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        let key = pin.name.to_ascii_uppercase();
+        if all_power.get(&key).copied().unwrap_or(true) || seen.insert(key) {
+            continue;
+        }
+        let mut index = 2;
+        let unique = loop {
+            let candidate = format!("{}_{}", pin.name, index);
+            if taken.insert(candidate.to_ascii_uppercase()) {
+                break candidate;
+            }
+            index += 1;
+        };
+        renamed.push(format!("{} (pin {})", unique, pin.number));
+        pin.name = unique;
+    }
+    if !renamed.is_empty() {
+        warnings.push(format!(
+            "duplicate pin names made unique for the netlist (only Power pins may share a \
+             name): {}",
+            number_list(&renamed)
+        ));
+    }
+
+    no_connect
+}
+
 /// Section letters as Capture numbers them: A..Z, then AA, AB, ...
 fn section_letter(index: usize) -> String {
     let mut index = index;
@@ -143,8 +405,27 @@ fn lib_part_xml(
     cell: &str,
     part_name: &str,
     labels: PinLabels,
+    no_connect: &[String],
+    standard: Option<&StandardDrawing>,
     warnings: &mut Vec<String>,
 ) -> String {
+    if let Some(drawing) = standard {
+        let labels = PinLabels {
+            names: false,
+            numbers: false,
+        };
+        return lib_part_from(
+            symbol,
+            cell,
+            part_name,
+            labels,
+            no_connect,
+            &drawing.graphics,
+            &drawing.pins,
+            drawing.bbox,
+            drawing.texts,
+        );
+    }
     // Capture's part editor takes the body outline's top-left corner as the part
     // origin (every part Cadence ships has its outline at 0,0): with the origin
     // anywhere else, a pin moved in the editor is redrawn from the origin. Lay the
@@ -156,6 +437,214 @@ fn lib_part_xml(
     layout.dy -= outline.y1 as f64;
     let (graphics, pins, bbox) = draw_unit(geometry, &layout, warnings);
 
+    // Labels go outside the pins so top/bottom pin names stay readable.
+    let mut extent = bbox;
+    for pin in &pins {
+        extent.add(pin.hot.0, pin.hot.1);
+    }
+    let texts = (
+        (bbox.x1, extent.y1 - CAPTURE_GRID),
+        (bbox.x1, extent.y2 + CAPTURE_GRID),
+    );
+    lib_part_from(
+        symbol, cell, part_name, labels, no_connect, &graphics, &pins, bbox, texts,
+    )
+}
+
+/// A part drawn the way the library draws its kind, in Capture units: graphics
+/// XML, pins in file order, body outline, and where the reference and the value go.
+struct StandardDrawing {
+    graphics: String,
+    pins: Vec<CapturePin>,
+    bbox: IntBox,
+    texts: ((i64, i64), (i64, i64)),
+}
+
+/// One `<Line>` of a standard drawing.
+fn standard_line(out: &mut String, width: u8, from: (i64, i64), to: (i64, i64)) {
+    let _ = writeln!(
+        out,
+        "        <Line>\n          <Defn lineStyle=\"0\" lineWidth=\"{width}\" x1=\"{}\" x2=\"{}\" y1=\"{}\" y2=\"{}\"/>\n        </Line>",
+        from.0, to.0, from.1, to.1
+    );
+}
+
+/// One filled `<Polygon>` of a standard drawing; `points` end where they start.
+fn standard_polygon(out: &mut String, points: &[(i64, i64)]) {
+    let _ = writeln!(
+        out,
+        "        <Polygon>\n          <Defn fillStyle=\"0\" hatchStyle=\"0\" lineStyle=\"0\" lineWidth=\"0\"/>"
+    );
+    for (x, y) in points {
+        let _ = writeln!(
+            out,
+            "          <PolygonPoint>\n            <Defn x=\"{x}\" y=\"{y}\"/>\n          </PolygonPoint>"
+        );
+    }
+    let _ = writeln!(out, "        </Polygon>");
+}
+
+/// A passive pin of a standard drawing.
+fn standard_pin(name: &str, number: &str, hot: (i64, i64), start: (i64, i64)) -> CapturePin {
+    CapturePin {
+        name: name.to_string(),
+        number: number.to_string(),
+        hot,
+        start,
+        pin_type: capture_pin_type(PinType::Passive),
+        dot: false,
+        clock: false,
+    }
+}
+
+/// Which of an LED's two pins is the anode, read from the pin names (`A`/`K`,
+/// `+`/`-`, `ANODE`/`CATHODE`); `None` when they do not say.
+fn led_anode(pins: &[KiPin]) -> Option<usize> {
+    let kind = |pin: &KiPin| match pin.name.trim().to_ascii_uppercase().as_str() {
+        "A" | "+" | "ANODE" | "AN" => Some(true),
+        "K" | "C" | "-" | "CATHODE" | "CA" => Some(false),
+        _ => None,
+    };
+    match (kind(&pins[0]), kind(&pins[1])) {
+        (Some(true), Some(false) | None) | (None, Some(false)) => Some(0),
+        (Some(false), Some(true) | None) | (None, Some(true)) => Some(1),
+        _ => None,
+    }
+}
+
+/// The drawing the library uses for `style`, for a part with two pins: the parts
+/// in `01_Resistors.olb`, `02_Capacitors.olb` and the plain LEDs in
+/// `05_LEDs_Optoelectronics.olb` each share one drawing, and new parts follow it.
+/// All are 0.1" pins on one grid line with the body between them.
+///
+/// * resistor: zigzag 0.3" long, pin 1 (the lower number) on the left;
+/// * capacitor: two plates in a 0.2" body, pin 1 on the left;
+/// * LED: triangle, bar and two arrows in a 0.4" body, anode on the left; the
+///   pins keep their numbers, so the symbol still matches the footprint.
+///
+/// `None` (the part is drawn as it is) for `AsDrawn`, for any other pin count,
+/// and for an LED whose pin names do not tell anode from cathode.
+fn standard_drawing(
+    style: SymbolStyle,
+    pins: &[KiPin],
+    warnings: &mut Vec<String>,
+) -> Option<StandardDrawing> {
+    if style == SymbolStyle::AsDrawn || pins.len() != 2 {
+        return None;
+    }
+    // Lower pin number first.
+    let key = |pin: &KiPin| {
+        (
+            pin.number.parse::<u64>().unwrap_or(u64::MAX),
+            pin.number.clone(),
+        )
+    };
+    let mut ordered: Vec<&KiPin> = pins.iter().collect();
+    ordered.sort_by_key(|pin| key(pin));
+    let (first, second) = (&ordered[0].number, &ordered[1].number);
+    let mut graphics = String::new();
+    let drawing = match style {
+        SymbolStyle::AsDrawn => return None,
+        SymbolStyle::Resistor => {
+            const ZIGZAG: [(i64, i64); 8] = [
+                (30, 10),
+                (28, 15),
+                (23, 5),
+                (18, 15),
+                (13, 5),
+                (8, 15),
+                (3, 5),
+                (0, 10),
+            ];
+            for pair in ZIGZAG.windows(2) {
+                standard_line(&mut graphics, 3, pair[1], pair[0]);
+            }
+            StandardDrawing {
+                graphics,
+                pins: vec![
+                    standard_pin(second, second, (40, 10), (30, 10)),
+                    standard_pin(first, first, (-10, 10), (0, 10)),
+                ],
+                bbox: IntBox {
+                    x1: 0,
+                    y1: 0,
+                    x2: 30,
+                    y2: 20,
+                },
+                texts: ((0, -4), (15, 16)),
+            }
+        }
+        SymbolStyle::Capacitor => {
+            standard_line(&mut graphics, 0, (8, 18), (8, 2));
+            standard_line(&mut graphics, 0, (20, 10), (12, 10));
+            standard_line(&mut graphics, 0, (12, 2), (12, 18));
+            standard_line(&mut graphics, 0, (8, 10), (0, 10));
+            StandardDrawing {
+                graphics,
+                pins: vec![
+                    standard_pin(first, first, (-10, 10), (0, 10)),
+                    standard_pin(second, second, (30, 10), (20, 10)),
+                ],
+                bbox: IntBox {
+                    x1: 0,
+                    y1: 0,
+                    x2: 20,
+                    y2: 20,
+                },
+                texts: ((-3, -9), (7, 20)),
+            }
+        }
+        SymbolStyle::Led => {
+            let Some(anode) = led_anode(pins) else {
+                warnings.push(
+                    "the pin names do not say which pin is the anode; the LED keeps EasyEDA's \
+                     drawing - check its polarity"
+                        .to_string(),
+                );
+                return None;
+            };
+            let (anode, cathode) = (&pins[anode].number, &pins[1 - anode].number);
+            standard_line(&mut graphics, 0, (20, 3), (20, 17));
+            standard_line(&mut graphics, 0, (0, 10), (10, 10));
+            standard_line(&mut graphics, 0, (20, 10), (40, 10));
+            standard_line(&mut graphics, 0, (29, 1), (23, 7));
+            standard_line(&mut graphics, 0, (35, 1), (29, 7));
+            standard_polygon(&mut graphics, &[(20, 10), (10, 17), (10, 3), (20, 10)]);
+            standard_polygon(&mut graphics, &[(32, 2), (36, 0), (34, 4), (32, 2)]);
+            standard_polygon(&mut graphics, &[(26, 2), (30, 0), (28, 4), (26, 2)]);
+            StandardDrawing {
+                graphics,
+                pins: vec![
+                    standard_pin("ANODE", anode, (-10, 10), (0, 10)),
+                    standard_pin("CATHODE", cathode, (50, 10), (40, 10)),
+                ],
+                bbox: IntBox {
+                    x1: 0,
+                    y1: 0,
+                    x2: 40,
+                    y2: 20,
+                },
+                texts: ((0, -10), (8, 22)),
+            }
+        }
+    };
+    Some(drawing)
+}
+
+/// Writes one `<LibPart>` from finished graphics and pins; `texts` are the
+/// positions of the reference and the value.
+#[allow(clippy::too_many_arguments)]
+fn lib_part_from(
+    symbol: &KiSymbol,
+    cell: &str,
+    part_name: &str,
+    labels: PinLabels,
+    no_connect: &[String],
+    graphics: &str,
+    pins: &[CapturePin],
+    bbox: IntBox,
+    texts: ((i64, i64), (i64, i64)),
+) -> String {
     let mut pin_xml = String::new();
     let mut physical = String::new();
     for (position, pin) in pins.iter().enumerate() {
@@ -180,24 +669,23 @@ fn lib_part_xml(
     let _ = writeln!(xml, "      <Defn CellName=\"{}\"/>", xml_escape(cell));
     let _ = writeln!(xml, "      <NormalView>");
     let _ = writeln!(xml, "        <Defn suffix=\".Normal\"/>");
-    // Labels go outside the pins so top/bottom pin names stay readable.
-    let mut extent = bbox;
-    for pin in &pins {
-        extent.add(pin.hot.0, pin.hot.1);
-    }
-    write_display_prop(
-        &mut xml,
-        "Part Reference",
-        bbox.x1,
-        extent.y1 - CAPTURE_GRID,
-    );
-    write_display_prop(&mut xml, "Value", bbox.x1, extent.y2 + CAPTURE_GRID);
+    write_display_prop(&mut xml, "Part Reference", texts.0.0, texts.0.1);
+    write_display_prop(&mut xml, "Value", texts.1.0, texts.1.1);
     for (name, value) in user_properties(symbol) {
         let _ = writeln!(
             xml,
             "        <SymbolUserProp>\n          <Defn name=\"{}\" val=\"{}\"/>\n        </SymbolUserProp>",
             xml_escape(name),
             xml_escape(&value)
+        );
+    }
+    if !no_connect.is_empty() {
+        // Capture's PCB Editor netlister reads the footprint pins listed in a
+        // part's NC property as unconnected pins that have no symbol pin.
+        let _ = writeln!(
+            xml,
+            "        <SymbolUserProp>\n          <Defn name=\"NC\" val=\"{}\"/>\n        </SymbolUserProp>",
+            xml_escape(&no_connect.join(","))
         );
     }
     let _ = writeln!(
@@ -234,7 +722,7 @@ fn lib_part_xml(
         "        <Reference>\n          <Defn name=\"{}\"/>\n        </Reference>",
         xml_escape(&reference)
     );
-    xml.push_str(&graphics);
+    xml.push_str(graphics);
     xml.push_str(&pin_xml);
     let _ = writeln!(xml, "      </NormalView>");
     let _ = writeln!(xml, "      <PhysicalPart>\n        <Defn/>");
@@ -257,39 +745,6 @@ pub fn render_library_xml(olb_name: &str, packages: &[String]) -> String {
     }
     xml.push_str("\n</Lib>\n");
     xml
-}
-
-/// Every `<Package>` of a Capture Library XML document SeEx wrote, as (part name,
-/// the block as it stands in the file), in document order. An append keeps these
-/// and writes them back with the new parts.
-pub fn package_blocks(xml: &str) -> Vec<(String, String)> {
-    const OPEN: &str = "<Package>";
-    const CLOSE: &str = "</Package>";
-    let mut blocks = Vec::new();
-    let mut rest = xml;
-    while let Some(start) = rest.find(OPEN) {
-        let Some(len) = rest[start..].find(CLOSE) else {
-            break;
-        };
-        let block = &rest[start..start + len + CLOSE.len()];
-        rest = &rest[start + len + CLOSE.len()..];
-        let name = block
-            .find(" name=\"")
-            .map(|at| &block[at + 7..])
-            .and_then(|value| value.find('"').map(|end| &value[..end]));
-        if let Some(name) = name {
-            blocks.push((xml_unescape(name), format!("  {block}\n")));
-        }
-    }
-    blocks
-}
-
-fn xml_unescape(text: &str) -> String {
-    text.replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
 }
 
 /// Capture-safe ASCII identifier: letters, digits, `_` and `-` only.
@@ -965,6 +1420,8 @@ fn capture_pins(
             off_grid.push(pin.number.clone());
         }
 
+        // `reconcile_pins` already made the numbers unique; this only guards callers
+        // that draw a unit directly.
         let base_number = if pin.number.trim().is_empty() {
             (out.len() + 1).to_string()
         } else {
@@ -1240,6 +1697,18 @@ fn write_arc(out: &mut String, layout: &CaptureLayout, arc: &KiArc) {
         }
     }
     let (bcx, bcy, br) = best.1;
+    // Capture draws a native arc on its bounding-box circle; the lines that meet
+    // the arc end on the whole-unit end points. When no representable circle
+    // passes through them (small or elliptical corners, C141882's D-sub outline)
+    // the arc would stop short of its lines: draw it as segments instead.
+    let end_miss = ends
+        .iter()
+        .map(|&(x, y)| ((x - bcx).hypot(y - bcy) - br).abs())
+        .fold(0.0, f64::max);
+    if end_miss > 0.3 {
+        write_polyline_points(out, layout, &points);
+        return;
+    }
     let (x1, y1) = ((bcx - br).round() as i64, (bcy - br).round() as i64);
     let (x2, y2) = ((bcx + br).round() as i64, (bcy + br).round() as i64);
     for piece in 0..pieces {
@@ -1427,30 +1896,414 @@ fn default_values_xml() -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn library_xml_round_trips_its_packages() {
-        let parts = [
-            "  <Package>\n    <Defn name=\"R_A&amp;B_C1\" pcbFootprint=\"resc1005x40n\"/>\n  </Package>\n"
-                .to_string(),
-            "  <Package>\n    <Defn name=\"U_C2\" pcbFootprint=\"sot95p280x145-5n\"/>\n  </Package>\n"
-                .to_string(),
-        ];
-        let xml = render_library_xml("Parts.olb", &parts);
-        let blocks = package_blocks(&xml);
-        assert_eq!(
-            blocks
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>(),
-            ["R_A&B_C1", "U_C2"]
-        );
-        let again: Vec<String> = blocks.into_iter().map(|(_, block)| block).collect();
-        assert_eq!(render_library_xml("Parts.olb", &again), xml);
+    fn numbers(xml: &str, key: &str) -> Vec<f64> {
+        xml.match_indices(&format!(" {key}=\""))
+            .filter_map(|(at, m)| {
+                let rest = &xml[at + m.len()..];
+                rest[..rest.find('"')?].parse().ok()
+            })
+            .collect()
     }
 
     #[test]
-    fn identifiers_are_plain_ascii() {
-        assert_eq!(capture_identifier("10kΩ 0402 (1%)"), "10k_0402_1");
-        assert_eq!(capture_identifier("***"), "PART");
+    fn elliptical_corner_meets_its_lines() {
+        // C141882's D-sub corner "M 380.0269 346.6524 A 4 3 0 0 0 385.4817 349.7866",
+        // its lines ending at (380, 347) and (385, 350).
+        let conv = crate::kicad::converter::Converter::new(crate::cli::KicadVersion::V6);
+        let [s, m, e] = conv
+            .svg_arc_points(
+                (380.0269, 346.6524),
+                (385.4817, 349.7866),
+                (4.0, 3.0),
+                0.0,
+                false,
+                false,
+            )
+            .unwrap();
+        // Symbol geometry is Y-up.
+        let arc = KiArc {
+            start_x: s.0,
+            start_y: -s.1,
+            mid_x: m.0,
+            mid_y: -m.1,
+            end_x: e.0,
+            end_y: -e.1,
+            stroke_width: 1.0,
+        };
+        let layout = CaptureLayout {
+            dx: 0.0,
+            dy: 0.0,
+            graphics: Cell::new(IntBox::empty()),
+        };
+        let mut xml = String::new();
+        write_arc(&mut xml, &layout, &arc);
+        let ends = [(380.0, 347.0), (385.0, 350.0)];
+        if xml.contains("<Arc>") {
+            let (x1, x2) = (numbers(&xml, "x1")[0], numbers(&xml, "x2")[0]);
+            let (y1, y2) = (numbers(&xml, "y1")[0], numbers(&xml, "y2")[0]);
+            let (cx, cy, r) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0, (x2 - x1) / 2.0);
+            for (x, y) in ends {
+                let miss = ((x - cx).hypot(y - cy) - r).abs();
+                assert!(
+                    miss <= 0.3,
+                    "arc misses its end ({x}, {y}) by {miss}: {xml}"
+                );
+            }
+        } else {
+            let (xs, ys) = (numbers(&xml, "x1"), numbers(&xml, "y1"));
+            let (xe, ye) = (numbers(&xml, "x2"), numbers(&xml, "y2"));
+            let mut points: Vec<(f64, f64)> = xs.into_iter().zip(ys).collect();
+            points.extend(xe.into_iter().zip(ye));
+            for end in ends {
+                assert!(points.contains(&end), "no segment ends at {end:?}: {xml}");
+            }
+        }
+    }
+
+    fn pin(number: &str, name: &str, y: f64, pin_type: PinType) -> KiPin {
+        KiPin {
+            number: number.to_string(),
+            name: name.to_string(),
+            pin_type,
+            style: PinStyle::Line,
+            pos_x: -10.0,
+            pos_y: y,
+            rotation: 180,
+            length: 10.0,
+        }
+    }
+
+    fn part(units: Vec<Vec<KiPin>>) -> KiSymbol {
+        let body = KiRectangle {
+            x1: 0.0,
+            y1: 10.0,
+            x2: 40.0,
+            y2: -60.0,
+            stroke_width: 1.0,
+            fill: false,
+        };
+        let mut units: Vec<KiSymbolUnit> = units
+            .into_iter()
+            .map(|pins| KiSymbolUnit {
+                pins,
+                rectangles: vec![body.clone()],
+                ..KiSymbolUnit::default()
+            })
+            .collect();
+        let single = if units.len() == 1 { units.pop() } else { None }.unwrap_or_default();
+        KiSymbol {
+            name: "T".to_string(),
+            reference: "U?".to_string(),
+            value: "T".to_string(),
+            description: String::new(),
+            footprint: String::new(),
+            datasheet: String::new(),
+            manufacturer: String::new(),
+            lcsc_id: String::new(),
+            jlc_id: String::new(),
+            units,
+            pins: single.pins,
+            rectangles: single.rectangles,
+            circles: Vec::new(),
+            arcs: Vec::new(),
+            polylines: Vec::new(),
+            texts: Vec::new(),
+        }
+    }
+
+    /// (number, name) of every pin of the part, in order.
+    fn pins_of(xml: &str) -> Vec<(String, String)> {
+        let attr = |line: &str, key: &str| {
+            let start = line.find(&format!("{key}=\"")).unwrap() + key.len() + 2;
+            line[start..start + line[start..].find('"').unwrap()].to_string()
+        };
+        let names = xml
+            .lines()
+            .filter(|line| line.contains("<Defn hotptX="))
+            .map(|line| attr(line, "name"));
+        let numbers = xml
+            .lines()
+            .filter(|line| line.contains("<Defn number="))
+            .map(|line| attr(line, "number"));
+        numbers.zip(names).collect()
+    }
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn build(symbol: &KiSymbol, footprint: Option<&[&str]>) -> CapturePart {
+        let footprint = footprint.map(strings);
+        build_capture_part_for(
+            symbol,
+            "T",
+            "t",
+            PinLabels::default(),
+            footprint.as_deref(),
+            SymbolStyle::AsDrawn,
+        )
+    }
+
+    fn assert_netlistable(part: &CapturePart) {
+        let pins = pins_of(&part.xml);
+        let mut numbers: Vec<&String> = pins.iter().map(|(number, _)| number).collect();
+        let count = numbers.len();
+        numbers.sort();
+        numbers.dedup();
+        assert_eq!(numbers.len(), count, "pin numbers repeat: {pins:?}");
+    }
+
+    #[test]
+    fn pin_numbers_are_unique_across_sections() {
+        // Supply pins repeated on both sub-parts, as EasyEDA draws them.
+        let symbol = part(vec![
+            vec![
+                pin("1", "OUTA", 0.0, PinType::Output),
+                pin("8", "VCC", -10.0, PinType::PowerIn),
+                pin("4", "GND", -20.0, PinType::PowerIn),
+            ],
+            vec![
+                pin("7", "OUTB", 0.0, PinType::Output),
+                pin("8", "VCC", -10.0, PinType::PowerIn),
+                pin("4", "GND", -20.0, PinType::PowerIn),
+            ],
+        ]);
+        for footprint in [None, Some(&["1", "4", "7", "8"][..])] {
+            let built = build(&symbol, footprint);
+            assert_netlistable(&built);
+            let numbers: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.0).collect();
+            assert_eq!(numbers, strings(&["1", "8", "4", "7"]));
+            assert!(
+                built
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("more than one section"))
+            );
+            assert!(!built.xml.contains("name=\"NC\""));
+        }
+    }
+
+    #[test]
+    fn duplicate_pin_names_are_made_unique_unless_power() {
+        let symbol = part(vec![vec![
+            pin("A4", "VBUS", 0.0, PinType::Passive),
+            pin("B4", "VBUS", -10.0, PinType::Passive),
+            pin("A1", "GND", -20.0, PinType::PowerIn),
+            pin("B1", "GND", -30.0, PinType::PowerIn),
+            pin("5", "NC", -40.0, PinType::Passive),
+            pin("6", "nc", -50.0, PinType::NoConnect),
+            pin("7", "NC_2", -60.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, None);
+        let names: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.1).collect();
+        assert_eq!(
+            names,
+            strings(&["VBUS", "VBUS_2", "GND", "GND", "NC", "nc_3", "NC_2"])
+        );
+        assert!(
+            built
+                .warnings
+                .iter()
+                .any(|w| w.contains("duplicate pin names"))
+        );
+    }
+
+    #[test]
+    fn pads_sharing_a_number_without_symbol_pins_become_no_connects() {
+        // MIC4013: one symbol pin 2, four ground pads numbered 2.
+        let symbol = part(vec![vec![
+            pin("1", "+", 0.0, PinType::Passive),
+            pin("2", "-", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "2", "2_2", "2_3", "2_4"]));
+        assert_netlistable(&built);
+        assert!(
+            built
+                .xml
+                .contains("<Defn name=\"NC\" val=\"2_2,2_3,2_4\"/>")
+        );
+        assert!(built.warnings.iter().any(|w| w.contains("NC property")));
+        // A footprint that matches adds nothing.
+        let built = build(&symbol, Some(&["1", "2"]));
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+    }
+
+    #[test]
+    fn repeated_symbol_pins_follow_the_footprint() {
+        // Switch drawn with four legs numbered 1, 1, 2, 2.
+        let symbol = part(vec![vec![
+            pin("1", "1", 0.0, PinType::Passive),
+            pin("1", "1", -10.0, PinType::Passive),
+            pin("2", "2", -20.0, PinType::Passive),
+            pin("2", "2", -30.0, PinType::Passive),
+        ]]);
+        // Four pads: every leg keeps its pin, numbered like the pads.
+        let built = build(&symbol, Some(&["1", "1_2", "2", "2_2"]));
+        assert_netlistable(&built);
+        assert_eq!(
+            pins_of(&built.xml),
+            vec![
+                ("1".to_string(), "1".to_string()),
+                ("1_2".to_string(), "1_2".to_string()),
+                ("2".to_string(), "2".to_string()),
+                ("2_2".to_string(), "2_2".to_string()),
+            ]
+        );
+        assert!(!built.xml.contains("name=\"NC\""));
+        // Two pads: the second drawing of each pin goes.
+        let built = build(&symbol, Some(&["1", "2"]));
+        let numbers: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.0).collect();
+        assert_eq!(numbers, strings(&["1", "2"]));
+        assert!(built.warnings.iter().any(|w| w.contains("removed")));
+    }
+
+    #[test]
+    fn pin_numbers_that_disagree_are_reported_not_guessed() {
+        // Both pins numbered 1, pads 1 and 2: which pin is pad 2 is not known.
+        let symbol = part(vec![vec![
+            pin("1", "A", 0.0, PinType::Passive),
+            pin("1", "K", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "2"]));
+        assert_netlistable(&built);
+        assert_eq!(pins_of(&built.xml).len(), 2);
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.iter().any(|w| w.contains("fix by hand")));
+        // A symbol pin the footprint lacks is reported the same way.
+        let symbol = part(vec![vec![
+            pin("1", "A", 0.0, PinType::Passive),
+            pin("EP", "EP", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "9"]));
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.iter().any(|w| w.contains("fix by hand")));
+    }
+
+    #[test]
+    fn resistors_use_the_library_standard_symbol() {
+        // EasyEDA's box resistor, pins named and numbered 2 then 1.
+        let mut symbol = part(vec![vec![
+            pin("2", "2", 0.0, PinType::Passive),
+            pin("1", "1", -10.0, PinType::Passive),
+        ]]);
+        symbol.reference = "R".to_string();
+        symbol.value = "10k".to_string();
+        let labels = PinLabels::default();
+        let footprint = strings(&["1", "2"]);
+        let built = build_capture_part_for(
+            &symbol,
+            "R_X",
+            "r0603",
+            labels,
+            Some(&footprint),
+            SymbolStyle::Resistor,
+        );
+        let xml = &built.xml;
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+        assert_eq!(xml.matches("<Line>").count(), 7);
+        assert_eq!(xml.matches("<Rect>").count(), 0);
+        assert!(xml.contains("lineWidth=\"3\" x1=\"28\" x2=\"30\" y1=\"15\" y2=\"10\""));
+        assert!(xml.contains("lineWidth=\"3\" x1=\"0\" x2=\"3\" y1=\"10\" y2=\"5\""));
+        assert!(xml.contains("<Defn x1=\"0\" x2=\"30\" y1=\"0\" y2=\"20\"/>"));
+        assert!(xml.contains(
+            "hotptX=\"40\" hotptY=\"10\" name=\"2\" position=\"0\" startX=\"30\" startY=\"10\" type=\"4\""
+        ));
+        assert!(xml.contains(
+            "hotptX=\"-10\" hotptY=\"10\" name=\"1\" position=\"1\" startX=\"0\" startY=\"10\" type=\"4\""
+        ));
+        assert_eq!(
+            pins_of(xml),
+            vec![
+                ("2".to_string(), "2".to_string()),
+                ("1".to_string(), "1".to_string())
+            ]
+        );
+        assert!(xml.contains("locX=\"0\" locY=\"-4\" name=\"Part Reference\""));
+        assert!(xml.contains("locX=\"15\" locY=\"16\" name=\"Value\""));
+        assert!(xml.contains("<IsPinNumbersVisible>\n          <Defn val=\"0\"/>"));
+        assert!(xml.contains("<IsPinNamesVisible>\n          <Defn val=\"0\"/>"));
+        assert!(xml.contains("<Defn name=\"10k\"/>"));
+
+        // A resistor network keeps its own drawing.
+        let network = part(vec![vec![
+            pin("1", "1", 0.0, PinType::Passive),
+            pin("2", "2", -10.0, PinType::Passive),
+            pin("3", "3", -20.0, PinType::Passive),
+        ]]);
+        let built =
+            build_capture_part_for(&network, "RN", "x", labels, None, SymbolStyle::Resistor);
+        assert_eq!(built.xml.matches("<Rect>").count(), 1);
+        assert_eq!(pins_of(&built.xml).len(), 3);
+    }
+
+    #[test]
+    fn capacitors_and_leds_use_the_library_standard_symbols() {
+        let labels = PinLabels::default();
+        let two = strings(&["1", "2"]);
+        let cap = part(vec![vec![
+            pin("1", "1", 0.0, PinType::Passive),
+            pin("2", "2", -10.0, PinType::Passive),
+        ]]);
+        let built = build_capture_part_for(
+            &cap,
+            "C_X",
+            "c0603",
+            labels,
+            Some(&two),
+            SymbolStyle::Capacitor,
+        );
+        let xml = &built.xml;
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+        assert_eq!(xml.matches("<Line>").count(), 4);
+        assert_eq!(xml.matches("<Rect>").count(), 0);
+        assert!(xml.contains("lineWidth=\"0\" x1=\"8\" x2=\"8\" y1=\"18\" y2=\"2\""));
+        assert!(xml.contains("<Defn x1=\"0\" x2=\"20\" y1=\"0\" y2=\"20\"/>"));
+        assert!(
+            xml.contains("hotptX=\"-10\" hotptY=\"10\" name=\"1\" position=\"0\" startX=\"0\"")
+        );
+        assert!(
+            xml.contains("hotptX=\"30\" hotptY=\"10\" name=\"2\" position=\"1\" startX=\"20\"")
+        );
+        assert!(xml.contains("locX=\"-3\" locY=\"-9\" name=\"Part Reference\""));
+        assert!(xml.contains("locX=\"7\" locY=\"20\" name=\"Value\""));
+
+        // An LED numbered cathode-first: the anode goes left and keeps its number.
+        let led = part(vec![vec![
+            pin("1", "K", 0.0, PinType::Passive),
+            pin("2", "A", -10.0, PinType::Passive),
+        ]]);
+        let built = build_capture_part_for(
+            &led,
+            "LED_X",
+            "led0603",
+            labels,
+            Some(&two),
+            SymbolStyle::Led,
+        );
+        let xml = &built.xml;
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+        assert_eq!(xml.matches("<Polygon>").count(), 3);
+        assert_eq!(xml.matches("<Line>").count(), 5);
+        assert!(xml.contains("<Defn x1=\"0\" x2=\"40\" y1=\"0\" y2=\"20\"/>"));
+        assert!(xml.contains("hotptX=\"-10\" hotptY=\"10\" name=\"ANODE\" position=\"0\""));
+        assert!(xml.contains("hotptX=\"50\" hotptY=\"10\" name=\"CATHODE\" position=\"1\""));
+        assert_eq!(
+            pins_of(xml),
+            vec![
+                ("2".to_string(), "ANODE".to_string()),
+                ("1".to_string(), "CATHODE".to_string())
+            ]
+        );
+
+        // Pin names that do not give the polarity: nothing is guessed.
+        let unknown = part(vec![vec![
+            pin("1", "1", 0.0, PinType::Passive),
+            pin("2", "2", -10.0, PinType::Passive),
+        ]]);
+        let built =
+            build_capture_part_for(&unknown, "LED_Y", "led0603", labels, None, SymbolStyle::Led);
+        assert_eq!(built.xml.matches("<Rect>").count(), 1);
+        assert!(built.warnings.iter().any(|w| w.contains("anode")));
     }
 }

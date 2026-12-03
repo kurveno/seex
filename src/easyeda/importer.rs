@@ -449,6 +449,7 @@ impl SymbolImporter {
             start_angle,
             end_angle,
             stroke_width: 1.0,
+            points: None,
         })
     }
 
@@ -491,6 +492,14 @@ impl SymbolImporter {
                         sweep,
                     ) {
                         let radius = (rx + ry) / 2.0;
+                        let points = conv.svg_arc_points(
+                            current_pos,
+                            (x, y),
+                            (rx, ry),
+                            angle,
+                            large_arc,
+                            sweep,
+                        );
                         arcs.push(EeArc {
                             x: cx,
                             y: cy,
@@ -498,6 +507,7 @@ impl SymbolImporter {
                             start_angle,
                             end_angle,
                             stroke_width: 1.0,
+                            points,
                         });
                     }
 

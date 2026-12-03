@@ -381,6 +381,15 @@ impl SeexUi {
                 schematic_stroke_color: self.schematic_stroke_color,
                 schematic_fill_color: self.schematic_fill_color,
                 remove_model_logo: state.export_remove_model_logo,
+                cadence_root: state.export_cadence_root.clone(),
+                allegro_product: state.export_allegro_product.clone(),
+                cadence_olb: state.export_cadence_olb.clone(),
+                cadence_footprint_dir: state.export_cadence_footprint_dir.clone(),
+                cadence_padstack_dir: state.export_cadence_padstack_dir.clone(),
+                cadence_model_dir: state.export_cadence_model_dir.clone(),
+                // This page has one logo switch for every target.
+                cadence_keep_model_logo: !state.export_remove_model_logo,
+                cadence_new_library: state.export_cadence_new_library,
             }
         };
         crate::exporter::spawn_export(std::sync::Arc::clone(&self.state), request);

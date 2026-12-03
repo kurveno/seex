@@ -1,13 +1,12 @@
-//! STEP (AP203/AP214) boundary representation -> triangle mesh, for the real
-//! extent of a model: round bodies are bounded by surfaces whose extremes are no
-//! vertices, so placing a model on its footprint needs its surfaces.
+//! STEP (AP203/AP214) boundary representation -> triangle mesh, for previews.
 //!
-//! Faces are triangulated from their edge loops.
+//! Only what preview needs: faces are triangulated from their edge loops.
 //! Planar faces are triangulated in their plane; cylinders, cones, spheres and
 //! tori in their (angle, height) parameters and evaluated on the real surface, so
 //! round bodies stay round; other surfaces (B-splines) use the best-fit plane of
 //! their boundary, which is close enough for small fillets. Assemblies are
 //! resolved through their placement transforms, and face / body colours are kept.
+//! Lighting is two-sided, so face orientation is ignored.
 
 use std::collections::HashMap;
 
@@ -31,7 +30,6 @@ impl Mesh {
     }
 
     /// (min, max) corners.
-    #[cfg(test)]
     pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
         let first = *self.positions.first()?;
         let (mut lo, mut hi) = (first, first);

@@ -1,7 +1,8 @@
 use crate::altium::workflow::download_step;
 use crate::batch::{BatchOptions, BatchSummary, export_batch};
 use crate::cadence::{
-    CadenceBatchOptions, CadenceBatchSummary, CadenceExportOptions, export_cadence_batch,
+    CadenceBatchOptions, CadenceBatchSummary, CadenceExportOptions, CadencePaths,
+    export_cadence_batch,
 };
 use crate::cli::KicadVersion;
 use crate::kicad::{
@@ -22,6 +23,7 @@ use crate::monitor::{ExportProgressCallback, ExportProgressState, MonitorState};
 const DEFAULT_LIBRARY_NAME: &str = "SeExMerged";
 const DEFAULT_OUTPUT_DIR: &str = "export_export";
 
+#[derive(Clone)]
 pub struct ExportRequest {
     pub ids: Vec<String>,
     pub target: String,
@@ -36,6 +38,19 @@ pub struct ExportRequest {
     pub force: bool,
     pub schematic_stroke_color: [u8; 3],
     pub schematic_fill_color: Option<[u8; 3]>,
+    /// Cadence SPB folder; empty = auto-detect.
+    pub cadence_root: String,
+    /// Allegro product for headless runs; empty = last product used in Allegro.
+    pub allegro_product: String,
+    /// Cadence output locations (file or folder); empty = default layout.
+    pub cadence_olb: String,
+    pub cadence_footprint_dir: String,
+    pub cadence_padstack_dir: String,
+    pub cadence_model_dir: String,
+    /// Keep the EasyEDA logo on 3D models.
+    pub cadence_keep_model_logo: bool,
+    /// Write symbols into a new Capture library instead of merging them.
+    pub cadence_new_library: bool,
     /// Rebuild downloaded 3D models without the EasyEDA logo (on by default).
     pub remove_model_logo: bool,
 }
@@ -84,17 +99,18 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                 .enable_all()
                 .build()
                 .map_err(|err| err.to_string())?;
-            runtime.block_on(async {
-                if is_cadence_target(&req) {
+            if is_cadence_target(&req) {
+                return runtime.block_on(async {
                     let summary = export_cadence_batch(build_cadence_batch_options(
                         &req,
                         Some(progress_callback(state.clone())),
-                        &models,
                     ))
                     .await
                     .map_err(|e| e.to_string())?;
-                    return Ok(format_cadence_summary(&req, &summary, started_at.elapsed()));
-                }
+                    Ok(format_cadence_summary(&req, &summary, started_at.elapsed()))
+                });
+            }
+            runtime.block_on(async {
                 let summary = export_kicad_batch(build_kicad_batch_options(
                     &req,
                     Some(progress_callback(state.clone())),
@@ -336,7 +352,6 @@ fn build_kicad_batch_options(
 fn build_cadence_batch_options(
     req: &ExportRequest,
     progress: Option<ExportProgressCallback>,
-    models: &Arc<ModelCleanup>,
 ) -> CadenceBatchOptions {
     let mode = normalize_cadence_mode(&req.mode);
     CadenceBatchOptions {
@@ -349,14 +364,54 @@ fn build_cadence_batch_options(
             model_3d: mode == "3d",
             full: mode == "full",
             force: req.force,
+            keep_model_logo: req.cadence_keep_model_logo,
+            new_library: req.cadence_new_library,
         },
         english_metadata: req.lcsc_english,
         parallel: req.parallel.max(1),
         continue_on_error: req.continue_on_error,
-        append: req.append,
-        models: Arc::clone(models),
         progress,
+        cadence_root: non_empty(&req.cadence_root).map(PathBuf::from),
+        allegro_product: non_empty(&req.allegro_product).map(str::to_string),
+        paths: CadencePaths {
+            olb: non_empty(&req.cadence_olb).map(str::to_string),
+            footprints: non_empty(&req.cadence_footprint_dir).map(str::to_string),
+            padstacks: non_empty(&req.cadence_padstack_dir).map(str::to_string),
+            models: non_empty(&req.cadence_model_dir).map(str::to_string),
+        },
     }
+}
+
+/// Preview lookups for the locations this request exports to.
+pub fn cadence_preview_context(req: &ExportRequest) -> crate::cadence::preview::PreviewContext {
+    let options = build_cadence_batch_options(req, None);
+    crate::cadence::preview::PreviewContext::new(
+        &options.output,
+        &options.library_name,
+        &options.paths,
+        options.english_metadata,
+        options.export.keep_model_logo,
+    )
+}
+
+/// Settings that change what a preview shows.
+pub fn cadence_preview_key(req: &ExportRequest) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        normalize_output_path(&req.output_path),
+        resolve_library_name(req),
+        req.cadence_olb.trim(),
+        req.cadence_footprint_dir.trim(),
+        req.cadence_padstack_dir.trim(),
+        req.cadence_model_dir.trim(),
+        req.lcsc_english,
+        req.cadence_keep_model_logo,
+    )
+}
+
+fn non_empty(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty()).then_some(value)
 }
 
 fn progress_callback(state: Arc<Mutex<MonitorState>>) -> ExportProgressCallback {
@@ -387,7 +442,8 @@ fn exports_models(req: &ExportRequest) -> bool {
     if is_altium_target(req) {
         matches!(normalize_altium_mode(&req.mode), "full" | "pcblib" | "3d")
     } else if is_cadence_target(req) {
-        matches!(normalize_cadence_mode(&req.mode), "full" | "3d")
+        // The Cadence export cleans its models itself and reports it per part.
+        false
     } else {
         matches!(normalize_kicad_mode(&req.mode), "full" | "3d")
     }
@@ -594,17 +650,31 @@ fn format_cadence_summary(
             yes_no(req.force),
         ),
         format!("Library name: {}", resolve_library_name(req)),
+        format!("Cadence: {}", summary.cadence_root.display()),
         format!(
-            "Capture symbols: {} | Allegro footprints: {} ({} IPC-7352) | 3D models: written {} | skipped {} | missing {}",
-            summary.symbols_written,
-            summary.footprints_written,
-            summary.footprints_ipc,
+            "Built: {} symbol(s) into the library | {} footprint(s) | {} part(s) linked to a shared or existing footprint",
+            summary.parts_added, summary.footprints_built, summary.footprints_linked
+        ),
+        format!(
+            "3D models: written {} | linked from your 3D library {} | skipped {} | missing {}",
             summary.models_written,
+            summary.models_from_library,
             summary.models_skipped,
-            summary.models_missing,
+            summary.models_missing
         ),
     ];
-
+    if !summary.placements.is_empty() {
+        lines.push("Placed:".to_string());
+        for placement in &summary.placements {
+            lines.push(format!("- {}", placement));
+        }
+    }
+    if !summary.notes.is_empty() {
+        lines.push("Review notes:".to_string());
+        for note in &summary.notes {
+            lines.push(format!("- {}", note));
+        }
+    }
     if !summary.failed_ids.is_empty() {
         lines.push(format!("Failed IDs: {}", summary.failed_ids.join(", ")));
     }
@@ -614,19 +684,22 @@ fn format_cadence_summary(
             lines.push(format!("- {}", detail));
         }
     }
-    for path in &summary.generated_files {
-        lines.push(format!("Generated: {}", path.display()));
-    }
-    lines.push("Capture: File > Import > Library XML turns the .xml into an .olb".to_string());
-    lines.push(
-        "Allegro: in PCB Editor run skill load(\"<library>_allegro/<library>.il\") to build the .dra/.psm/.pad files"
-            .to_string(),
-    );
-    if !summary.notes.is_empty() {
-        lines.push("Notes:".to_string());
-        for note in &summary.notes {
-            lines.push(format!("- {}", note));
+    if let Some(layout) = &summary.layout {
+        let mode = normalize_cadence_mode(&req.mode);
+        if matches!(mode, "full" | "symbol") {
+            lines.push(format!("Symbol library: {}", layout.olb.display()));
         }
+        if matches!(mode, "full" | "footprint") {
+            lines.push(format!("Footprints: {}", layout.footprint_dir.display()));
+            if layout.padstack_dir != layout.footprint_dir {
+                lines.push(format!("Padstacks: {}", layout.padstack_dir.display()));
+            }
+        }
+        if matches!(mode, "full" | "3d") {
+            lines.push(format!("3D models: {}", layout.model_dir.display()));
+        }
+    } else {
+        lines.push(format!("Output directory: {}", summary.output.display()));
     }
     lines.join("\n")
 }
@@ -649,12 +722,10 @@ fn format_duration(duration: Duration) -> String {
 }
 
 fn format_error(req: &ExportRequest, error: &str, elapsed: Duration) -> String {
-    let target = if is_kicad_target(req) {
-        "KiCad"
-    } else if is_cadence_target(req) {
-        "Cadence"
-    } else {
-        "Altium"
+    let target = match normalize_target(&req.target) {
+        "kicad" => "KiCad",
+        "cadence" => "Cadence",
+        _ => "Altium",
     };
     let failed_ids = crate::extract::extract_lcsc_ids(error);
     let mut lines = vec![
@@ -664,9 +735,10 @@ fn format_error(req: &ExportRequest, error: &str, elapsed: Duration) -> String {
     ];
     if !failed_ids.is_empty() {
         lines.push(format!("Failed IDs: {}", failed_ids.join(", ")));
-    } else {
-        lines.push(error.to_string());
     }
+    // Always the reason too, on one line: an error that names a part
+    // ("... : SW_X_C2906288") used to show the part number and nothing else.
+    lines.push(error.split_whitespace().collect::<Vec<_>>().join(" "));
     lines.push(format!("Targets: {}", mode_label(req)));
     lines.push(format!(
         "Output directory: {}",
@@ -715,10 +787,10 @@ fn merge_label(req: &ExportRequest) -> &'static str {
 fn target_folders(req: &ExportRequest) -> Vec<&'static str> {
     if is_cadence_target(req) {
         match normalize_cadence_mode(&req.mode) {
-            "symbol" => vec!["*.xml"],
-            "footprint" => vec!["*_allegro"],
-            "3d" => vec!["*_step"],
-            _ => vec!["*.xml", "*_allegro", "*_step"],
+            "symbol" => vec!["*.olb"],
+            "footprint" => vec!["footprints"],
+            "3d" => vec!["3d"],
+            _ => vec!["*.olb", "footprints", "3d"],
         }
     } else if is_kicad_target(req) {
         match normalize_kicad_mode(&req.mode) {
@@ -739,4 +811,69 @@ fn target_folders(req: &ExportRequest) -> Vec<&'static str> {
 
 fn yes_no(value: bool) -> &'static str {
     if value { "ON" } else { "OFF" }
+}
+
+#[cfg(test)]
+mod saved_config_export {
+    use super::*;
+
+    /// Same export the app runs, with the saved settings (`export_config.json`) and
+    /// force on: `set SEEX_EXPORT_IDS=C1 C2 ...` then
+    /// `cargo test -- --ignored export_with_saved_config --nocapture`.
+    #[test]
+    #[ignore]
+    fn export_with_saved_config() {
+        let Ok(ids) = std::env::var("SEEX_EXPORT_IDS") else {
+            return;
+        };
+        let mut config = crate::config::AppConfig::load().export;
+        // SEEX_EXPORT_LIBRARY points the export at another library folder (a test copy).
+        if let Ok(root) = std::env::var("SEEX_EXPORT_LIBRARY") {
+            let (olb, footprints, padstacks, models) = crate::cadence::library_layout(&root);
+            config.output_path = root;
+            config.cadence_olb = olb;
+            config.cadence_footprint_dir = footprints;
+            config.cadence_padstack_dir = padstacks;
+            config.cadence_model_dir = models;
+        }
+        // SEEX_EXPORT_MODE picks what is written: full, symbol, footprint or 3d.
+        if let Ok(mode) = std::env::var("SEEX_EXPORT_MODE") {
+            config.cadence_mode = mode;
+        }
+        let req = ExportRequest {
+            ids: ids.split_whitespace().map(str::to_string).collect(),
+            target: "cadence".to_string(),
+            output_path: config.output_path,
+            mode: config.cadence_mode,
+            merge: config.merge,
+            append: config.append,
+            library_name: config.library_name,
+            parallel: config.parallel,
+            continue_on_error: true,
+            lcsc_english: config.lcsc_english,
+            force: true,
+            schematic_stroke_color: config.schematic_stroke_color,
+            schematic_fill_color: config.schematic_fill_color,
+            cadence_root: config.cadence_root,
+            allegro_product: config.allegro_product,
+            cadence_olb: config.cadence_olb,
+            cadence_footprint_dir: config.cadence_footprint_dir,
+            cadence_padstack_dir: config.cadence_padstack_dir,
+            cadence_model_dir: config.cadence_model_dir,
+            cadence_keep_model_logo: config.cadence_keep_model_logo,
+            cadence_new_library: config.cadence_new_library,
+            remove_model_logo: config.remove_model_logo,
+        };
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let summary = runtime
+            .block_on(export_cadence_batch(build_cadence_batch_options(
+                &req, None,
+            )))
+            .unwrap();
+        println!("{summary:#?}");
+        assert_eq!(summary.failed, 0, "{:?}", summary.failure_details);
+    }
 }
