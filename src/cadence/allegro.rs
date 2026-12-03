@@ -182,6 +182,33 @@ pub struct StepModel<'a> {
     pub transform: StepTransform,
 }
 
+/// The pin numbers the Allegro footprint built from `footprint` has, in pad order:
+/// what `Builder::pins_and_padstacks` gives its connect pins. Mechanical holes and
+/// unnumbered vias have none; pads that share a number are numbered `N`, `N_2`,
+/// `N_3`, ... The Capture part is checked against this list.
+pub fn footprint_pin_numbers(footprint: &KiFootprint) -> Vec<String> {
+    let mut used_numbers: HashMap<String, usize> = HashMap::new();
+    let mut scratch = Vec::new();
+    let mut numbers = Vec::new();
+    for pad in &footprint.pads {
+        let number = pad.number.trim().to_string();
+        if pad.pad_type == PadType::NpThroughHole || number.is_empty() {
+            continue;
+        }
+        let count = used_numbers.entry(number.clone()).or_insert(0);
+        *count += 1;
+        if Padstack::for_pad(pad, &mut scratch).is_none() {
+            continue;
+        }
+        numbers.push(if *count == 1 {
+            number
+        } else {
+            format!("{}_{}", number, count)
+        });
+    }
+    numbers
+}
+
 /// Build the SKILL script for `footprint`, mapping `step` as its primary 3D model.
 pub fn build_allegro_footprint_with(
     footprint: &KiFootprint,

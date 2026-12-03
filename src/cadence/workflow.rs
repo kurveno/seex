@@ -25,10 +25,11 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::cadence::allegro::{
-    StepModel, allegro_identifier, build_allegro_footprint_with, footprint_name_for, library_script,
+    StepModel, allegro_identifier, build_allegro_footprint_with, footprint_name_for,
+    footprint_pin_numbers, library_script,
 };
 use crate::cadence::capture::{
-    PinLabels, build_capture_part_with, capture_identifier, package_blocks, render_library_xml,
+    PinLabels, build_capture_part_for, capture_identifier, package_blocks, render_library_xml,
 };
 use crate::cadence::ipc7352;
 use crate::cadence::step_place::model_on_footprint;
@@ -486,11 +487,14 @@ async fn export_part(shared: &Shared, lcsc_id: &str) -> Result<ExportedPart> {
             .as_mut()
             .map_err(|err| AppError::Other(err.to_string()))?;
         ki_symbol.footprint = footprint_name.clone();
-        let part = build_capture_part_with(
+        // Checked against the footprint's pins, so the part netlists and loads.
+        let footprint_pins = footprint_pin_numbers(&chosen.footprint);
+        let part = build_capture_part_for(
             ki_symbol,
             &part_name,
             &footprint_name,
             pin_labels(&component),
+            Some(footprint_pins.as_slice()),
         );
         notes.extend(part.warnings.iter().map(|w| format!("symbol: {w}")));
         symbol = Some((part.name, part.xml));

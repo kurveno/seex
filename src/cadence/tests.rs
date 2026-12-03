@@ -874,7 +874,8 @@ fn stacked_pins_stay_on_the_body() {
     let bottom = get("y1").max(get("y2"));
     let mut xs = Vec::new();
     for (name, hx, _, sx, sy) in pin_points(&part.xml) {
-        if name == "SH" {
+        // Passive pins may not share a name in a netlist: SH, SH_2, SH_3.
+        if name.starts_with("SH") {
             assert_eq!(sy, bottom, "attached to the bottom edge");
             assert!(sx >= x1 && sx <= x2, "{sx} within {x1}..{x2}");
             xs.push(hx);
@@ -941,4 +942,27 @@ fn library_script_builds_every_footprint_in_its_folder() {
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(code.matches('(').count(), code.matches(')').count());
+}
+
+#[test]
+fn footprint_pin_numbers_are_the_pins_the_symbol_is_checked_against() {
+    // Pads that share a number are numbered N, N_2, ... as the footprint script
+    // numbers them, so every number is there once.
+    let mut footprint = sample_footprint();
+    let mut twin = footprint
+        .pads
+        .iter()
+        .find(|pad| pad.pad_type != PadType::NpThroughHole && !pad.number.is_empty())
+        .cloned()
+        .unwrap();
+    let first = twin.number.clone();
+    twin.pos_x += 100.0;
+    footprint.pads.push(twin);
+    let numbers = crate::cadence::allegro::footprint_pin_numbers(&footprint);
+    assert!(numbers.contains(&first));
+    assert!(numbers.contains(&format!("{first}_2")));
+    let mut unique = numbers.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), numbers.len());
 }

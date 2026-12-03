@@ -23,7 +23,7 @@
 //! in Capture's `olb.xsd`); arcs smaller than a Capture unit become line segments.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::kicad::symbol::{
@@ -70,8 +70,23 @@ pub fn build_capture_part_with(
     footprint: &str,
     labels: PinLabels,
 ) -> CapturePart {
+    build_capture_part_for(symbol, part_name, footprint, labels, None)
+}
+
+/// Like [`build_capture_part_with`], and checks the pins against `footprint_pins`,
+/// the pin numbers of the Allegro footprint (see
+/// `allegro::footprint_pin_numbers`), so the part passes Capture's "Create
+/// Netlist" for PCB Editor and loads on the board: see [`reconcile_pins`].
+pub fn build_capture_part_for(
+    symbol: &KiSymbol,
+    part_name: &str,
+    footprint: &str,
+    labels: PinLabels,
+    footprint_pins: Option<&[String]>,
+) -> CapturePart {
     let mut warnings = Vec::new();
-    let sections = sections(symbol);
+    let mut sections = sections(symbol);
+    let no_connect = reconcile_pins(&mut sections, footprint_pins, &mut warnings);
     // One section is an ordinary part; EasyEDA sub-parts become the sections of a
     // heterogeneous Capture package (U1A, U1B, ...), each drawn on its own, the
     // way Capture's own libraries store them: one `LibPart` per section, named
@@ -92,6 +107,7 @@ pub fn build_capture_part_with(
             &cell,
             part_name,
             labels,
+            &no_connect,
             &mut warnings,
         ));
     }
@@ -121,6 +137,219 @@ pub fn build_capture_part_with(
     }
 }
 
+/// True for the pin types Capture stores as Power.
+fn is_power(pin: &KiPin) -> bool {
+    matches!(pin.pin_type, PinType::PowerIn | PinType::PowerOut)
+}
+
+/// Lists pin numbers for a note, shortened when there are many.
+fn number_list(numbers: &[String]) -> String {
+    const SHOWN: usize = 12;
+    if numbers.len() <= SHOWN {
+        numbers.join(", ")
+    } else {
+        format!(
+            "{}, ... ({} in all)",
+            numbers[..SHOWN].join(", "),
+            numbers.len()
+        )
+    }
+}
+
+/// Makes the pins of a part acceptable to Capture's "Create Netlist" for PCB
+/// Editor, which rejects what EasyEDA symbols freely contain:
+///
+/// * a pin number may occur once in the whole package, sections included. A pin
+///   drawn again in another section (EasyEDA repeats supply pins on every
+///   sub-part) is kept in its first section only; other repeats are numbered
+///   `N_2`, `N_3`, ... exactly as `allegro.rs` numbers pads that share a number,
+///   so symbol and footprint still agree;
+/// * pins that share a name must all be Power pins (ORCAP-36041): later ones are
+///   renamed `NAME_2`, `NAME_3`, ...;
+/// * symbol and footprint must have the same pins (SPMHNI-195/196 on the board).
+///   With `footprint_pins` given, a repeated symbol pin the footprint has no pad
+///   for is dropped, and footprint pads without a symbol pin are returned: they
+///   go into the part's `NC` property. What cannot be settled is reported.
+///
+/// Returns the footprint pins for the `NC` property.
+fn reconcile_pins(
+    sections: &mut [KiSymbolUnit],
+    footprint_pins: Option<&[String]>,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
+    // Numbers and names as they will be written.
+    for section in sections.iter_mut() {
+        for (index, pin) in section.pins.iter_mut().enumerate() {
+            let number = pin.number.trim();
+            pin.number = if number.is_empty() {
+                (index + 1).to_string()
+            } else {
+                number.to_string()
+            };
+            pin.name = pin.name.trim().to_string();
+        }
+    }
+
+    // The same pin drawn in several sections stays in the first one.
+    let mut first_seen: HashMap<String, (usize, String)> = HashMap::new();
+    let mut repeated = Vec::new();
+    for (index, section) in sections.iter_mut().enumerate() {
+        section
+            .pins
+            .retain(|pin| match first_seen.get(&pin.number) {
+                Some((owner, name)) if *owner != index && name.eq_ignore_ascii_case(&pin.name) => {
+                    repeated.push(pin.number.clone());
+                    false
+                }
+                Some(_) => true,
+                None => {
+                    first_seen.insert(pin.number.clone(), (index, pin.name.clone()));
+                    true
+                }
+            });
+    }
+    if !repeated.is_empty() {
+        repeated.sort();
+        repeated.dedup();
+        warnings.push(format!(
+            "pin(s) {} are drawn in more than one section; kept in the first section only \
+             (a pin number may occur once in a Capture package)",
+            number_list(&repeated)
+        ));
+    }
+
+    // Unique pin numbers across the package.
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let mut renumbered: HashSet<String> = HashSet::new();
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        let count = used.entry(pin.number.clone()).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            let renamed = format!("{}_{}", pin.number, count);
+            warnings.push(format!(
+                "duplicate pin number {} renamed to {}",
+                pin.number, renamed
+            ));
+            renumbered.insert(renamed.clone());
+            pin.number = renamed;
+        }
+    }
+
+    let mut no_connect = Vec::new();
+    if let Some(footprint) = footprint_pins.filter(|pins| !pins.is_empty()) {
+        let on_footprint: HashSet<&str> = footprint.iter().map(String::as_str).collect();
+        let symbol_numbers = |sections: &[KiSymbolUnit]| -> HashSet<String> {
+            sections
+                .iter()
+                .flat_map(|s| s.pins.iter())
+                .map(|pin| pin.number.clone())
+                .collect()
+        };
+        let on_symbol = symbol_numbers(sections);
+        let extra: Vec<String> = footprint
+            .iter()
+            .filter(|number| !on_symbol.contains(*number))
+            .cloned()
+            .collect();
+
+        // A repeated symbol pin without a pad of its own: when every pad already
+        // has its pin, the repeat is a second drawing of a pin and cannot stay.
+        let mut dropped = Vec::new();
+        if extra.is_empty() {
+            for section in sections.iter_mut() {
+                section.pins.retain(|pin| {
+                    let orphan = renumbered.contains(&pin.number)
+                        && !on_footprint.contains(pin.number.as_str());
+                    if orphan {
+                        dropped.push(pin.number.clone());
+                    }
+                    !orphan
+                });
+            }
+        }
+        if !dropped.is_empty() {
+            warnings.push(format!(
+                "repeated pin(s) {} removed: the footprint has no pad for them",
+                number_list(&dropped)
+            ));
+        }
+
+        let mut missing: Vec<String> = sections
+            .iter()
+            .flat_map(|s| s.pins.iter())
+            .filter(|pin| !on_footprint.contains(pin.number.as_str()))
+            .map(|pin| pin.number.clone())
+            .collect();
+        missing.dedup();
+        if !missing.is_empty() {
+            let mut note = format!(
+                "symbol pin(s) {} are not on the footprint",
+                number_list(&missing)
+            );
+            if !extra.is_empty() {
+                let _ = write!(
+                    note,
+                    " and footprint pad(s) {} are not on the symbol",
+                    number_list(&extra)
+                );
+            }
+            note.push_str(
+                "; PCB Editor rejects the netlist until the pin numbers match - fix by hand",
+            );
+            warnings.push(note);
+        } else if !extra.is_empty() {
+            warnings.push(format!(
+                "footprint pad(s) {} have no symbol pin; listed in the part's NC property so \
+                 the netlist loads (these pads get no net - add symbol pins for them if they \
+                 must be wired)",
+                number_list(&extra)
+            ));
+            no_connect = extra;
+        }
+    }
+
+    // Unique pin names, except among Power pins.
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        if pin.name.is_empty() {
+            pin.name = pin.number.clone();
+        }
+    }
+    let mut all_power: HashMap<String, bool> = HashMap::new();
+    for pin in sections.iter().flat_map(|s| s.pins.iter()) {
+        *all_power
+            .entry(pin.name.to_ascii_uppercase())
+            .or_insert(true) &= is_power(pin);
+    }
+    let mut taken: HashSet<String> = all_power.keys().cloned().collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut renamed: Vec<String> = Vec::new();
+    for pin in sections.iter_mut().flat_map(|s| s.pins.iter_mut()) {
+        let key = pin.name.to_ascii_uppercase();
+        if all_power.get(&key).copied().unwrap_or(true) || seen.insert(key) {
+            continue;
+        }
+        let mut index = 2;
+        let unique = loop {
+            let candidate = format!("{}_{}", pin.name, index);
+            if taken.insert(candidate.to_ascii_uppercase()) {
+                break candidate;
+            }
+            index += 1;
+        };
+        renamed.push(format!("{} (pin {})", unique, pin.number));
+        pin.name = unique;
+    }
+    if !renamed.is_empty() {
+        warnings.push(format!(
+            "duplicate pin names made unique for the netlist (only Power pins may share a \
+             name): {}",
+            number_list(&renamed)
+        ));
+    }
+
+    no_connect
+}
+
 /// Section letters as Capture numbers them: A..Z, then AA, AB, ...
 fn section_letter(index: usize) -> String {
     let mut index = index;
@@ -143,6 +372,7 @@ fn lib_part_xml(
     cell: &str,
     part_name: &str,
     labels: PinLabels,
+    no_connect: &[String],
     warnings: &mut Vec<String>,
 ) -> String {
     // Capture's part editor takes the body outline's top-left corner as the part
@@ -198,6 +428,15 @@ fn lib_part_xml(
             "        <SymbolUserProp>\n          <Defn name=\"{}\" val=\"{}\"/>\n        </SymbolUserProp>",
             xml_escape(name),
             xml_escape(&value)
+        );
+    }
+    if !no_connect.is_empty() {
+        // Capture's PCB Editor netlister reads the footprint pins listed in a
+        // part's NC property as unconnected pins that have no symbol pin.
+        let _ = writeln!(
+            xml,
+            "        <SymbolUserProp>\n          <Defn name=\"NC\" val=\"{}\"/>\n        </SymbolUserProp>",
+            xml_escape(&no_connect.join(","))
         );
     }
     let _ = writeln!(
@@ -965,6 +1204,8 @@ fn capture_pins(
             off_grid.push(pin.number.clone());
         }
 
+        // `reconcile_pins` already made the numbers unique; this only guards callers
+        // that draw a unit directly.
         let base_number = if pin.number.trim().is_empty() {
             (out.len() + 1).to_string()
         } else {
@@ -1452,5 +1693,218 @@ mod tests {
     fn identifiers_are_plain_ascii() {
         assert_eq!(capture_identifier("10kΩ 0402 (1%)"), "10k_0402_1");
         assert_eq!(capture_identifier("***"), "PART");
+    }
+
+    fn pin(number: &str, name: &str, y: f64, pin_type: PinType) -> KiPin {
+        KiPin {
+            number: number.to_string(),
+            name: name.to_string(),
+            pin_type,
+            style: PinStyle::Line,
+            pos_x: -10.0,
+            pos_y: y,
+            rotation: 180,
+            length: 10.0,
+        }
+    }
+
+    fn part(units: Vec<Vec<KiPin>>) -> KiSymbol {
+        let body = KiRectangle {
+            x1: 0.0,
+            y1: 10.0,
+            x2: 40.0,
+            y2: -60.0,
+            stroke_width: 1.0,
+            fill: false,
+        };
+        let mut units: Vec<KiSymbolUnit> = units
+            .into_iter()
+            .map(|pins| KiSymbolUnit {
+                pins,
+                rectangles: vec![body.clone()],
+                ..KiSymbolUnit::default()
+            })
+            .collect();
+        let single = if units.len() == 1 { units.pop() } else { None }.unwrap_or_default();
+        KiSymbol {
+            name: "T".to_string(),
+            reference: "U?".to_string(),
+            value: "T".to_string(),
+            description: String::new(),
+            footprint: String::new(),
+            datasheet: String::new(),
+            manufacturer: String::new(),
+            lcsc_id: String::new(),
+            jlc_id: String::new(),
+            units,
+            pins: single.pins,
+            rectangles: single.rectangles,
+            circles: Vec::new(),
+            arcs: Vec::new(),
+            polylines: Vec::new(),
+            texts: Vec::new(),
+        }
+    }
+
+    /// (number, name) of every pin of the part, in order.
+    fn pins_of(xml: &str) -> Vec<(String, String)> {
+        let attr = |line: &str, key: &str| {
+            let start = line.find(&format!("{key}=\"")).unwrap() + key.len() + 2;
+            line[start..start + line[start..].find('"').unwrap()].to_string()
+        };
+        let names = xml
+            .lines()
+            .filter(|line| line.contains("<Defn hotptX="))
+            .map(|line| attr(line, "name"));
+        let numbers = xml
+            .lines()
+            .filter(|line| line.contains("<Defn number="))
+            .map(|line| attr(line, "number"));
+        numbers.zip(names).collect()
+    }
+
+    fn strings(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn build(symbol: &KiSymbol, footprint: Option<&[&str]>) -> CapturePart {
+        let footprint = footprint.map(strings);
+        build_capture_part_for(symbol, "T", "t", PinLabels::default(), footprint.as_deref())
+    }
+
+    fn assert_netlistable(part: &CapturePart) {
+        let pins = pins_of(&part.xml);
+        let mut numbers: Vec<&String> = pins.iter().map(|(number, _)| number).collect();
+        let count = numbers.len();
+        numbers.sort();
+        numbers.dedup();
+        assert_eq!(numbers.len(), count, "pin numbers repeat: {pins:?}");
+    }
+
+    #[test]
+    fn pin_numbers_are_unique_across_sections() {
+        // Supply pins repeated on both sub-parts, as EasyEDA draws them.
+        let symbol = part(vec![
+            vec![
+                pin("1", "OUTA", 0.0, PinType::Output),
+                pin("8", "VCC", -10.0, PinType::PowerIn),
+                pin("4", "GND", -20.0, PinType::PowerIn),
+            ],
+            vec![
+                pin("7", "OUTB", 0.0, PinType::Output),
+                pin("8", "VCC", -10.0, PinType::PowerIn),
+                pin("4", "GND", -20.0, PinType::PowerIn),
+            ],
+        ]);
+        for footprint in [None, Some(&["1", "4", "7", "8"][..])] {
+            let built = build(&symbol, footprint);
+            assert_netlistable(&built);
+            let numbers: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.0).collect();
+            assert_eq!(numbers, strings(&["1", "8", "4", "7"]));
+            assert!(
+                built
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("more than one section"))
+            );
+            assert!(!built.xml.contains("name=\"NC\""));
+        }
+    }
+
+    #[test]
+    fn duplicate_pin_names_are_made_unique_unless_power() {
+        let symbol = part(vec![vec![
+            pin("A4", "VBUS", 0.0, PinType::Passive),
+            pin("B4", "VBUS", -10.0, PinType::Passive),
+            pin("A1", "GND", -20.0, PinType::PowerIn),
+            pin("B1", "GND", -30.0, PinType::PowerIn),
+            pin("5", "NC", -40.0, PinType::Passive),
+            pin("6", "nc", -50.0, PinType::NoConnect),
+            pin("7", "NC_2", -60.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, None);
+        let names: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.1).collect();
+        assert_eq!(
+            names,
+            strings(&["VBUS", "VBUS_2", "GND", "GND", "NC", "nc_3", "NC_2"])
+        );
+        assert!(
+            built
+                .warnings
+                .iter()
+                .any(|w| w.contains("duplicate pin names"))
+        );
+    }
+
+    #[test]
+    fn pads_sharing_a_number_without_symbol_pins_become_no_connects() {
+        // A microphone can: one symbol pin 2, four ground pads numbered 2.
+        let symbol = part(vec![vec![
+            pin("1", "+", 0.0, PinType::Passive),
+            pin("2", "-", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "2", "2_2", "2_3", "2_4"]));
+        assert_netlistable(&built);
+        assert!(
+            built
+                .xml
+                .contains("<Defn name=\"NC\" val=\"2_2,2_3,2_4\"/>")
+        );
+        assert!(built.warnings.iter().any(|w| w.contains("NC property")));
+        // A footprint that matches adds nothing.
+        let built = build(&symbol, Some(&["1", "2"]));
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.is_empty(), "{:?}", built.warnings);
+    }
+
+    #[test]
+    fn repeated_symbol_pins_follow_the_footprint() {
+        // Switch drawn with four legs numbered 1, 1, 2, 2.
+        let symbol = part(vec![vec![
+            pin("1", "1", 0.0, PinType::Passive),
+            pin("1", "1", -10.0, PinType::Passive),
+            pin("2", "2", -20.0, PinType::Passive),
+            pin("2", "2", -30.0, PinType::Passive),
+        ]]);
+        // Four pads: every leg keeps its pin, numbered like the pads.
+        let built = build(&symbol, Some(&["1", "1_2", "2", "2_2"]));
+        assert_netlistable(&built);
+        assert_eq!(
+            pins_of(&built.xml),
+            vec![
+                ("1".to_string(), "1".to_string()),
+                ("1_2".to_string(), "1_2".to_string()),
+                ("2".to_string(), "2".to_string()),
+                ("2_2".to_string(), "2_2".to_string()),
+            ]
+        );
+        assert!(!built.xml.contains("name=\"NC\""));
+        // Two pads: the second drawing of each pin goes.
+        let built = build(&symbol, Some(&["1", "2"]));
+        let numbers: Vec<String> = pins_of(&built.xml).into_iter().map(|p| p.0).collect();
+        assert_eq!(numbers, strings(&["1", "2"]));
+        assert!(built.warnings.iter().any(|w| w.contains("removed")));
+    }
+
+    #[test]
+    fn pin_numbers_that_disagree_are_reported_not_guessed() {
+        // Both pins numbered 1, pads 1 and 2: which pin is pad 2 is not known.
+        let symbol = part(vec![vec![
+            pin("1", "A", 0.0, PinType::Passive),
+            pin("1", "K", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "2"]));
+        assert_netlistable(&built);
+        assert_eq!(pins_of(&built.xml).len(), 2);
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.iter().any(|w| w.contains("fix by hand")));
+        // A symbol pin the footprint lacks is reported the same way.
+        let symbol = part(vec![vec![
+            pin("1", "A", 0.0, PinType::Passive),
+            pin("EP", "EP", -10.0, PinType::Passive),
+        ]]);
+        let built = build(&symbol, Some(&["1", "9"]));
+        assert!(!built.xml.contains("name=\"NC\""));
+        assert!(built.warnings.iter().any(|w| w.contains("fix by hand")));
     }
 }
