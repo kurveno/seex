@@ -232,7 +232,9 @@ impl CadenceLayout {
                 return None;
             }
             let path = PathBuf::from(value.replace("{lib}", &name));
-            Some(if path.is_absolute() {
+            // Judged the same on every system, so a library kept on a Windows
+            // drive resolves alike wherever the layout is worked out.
+            Some(if is_absolute_path(&path.to_string_lossy()) {
                 path
             } else {
                 output.join(path)
