@@ -532,6 +532,67 @@ fn adopt_library_defaults(parts: &str, library: &str) -> String {
     }
 }
 
+/// A Cadence installation the user bound: the release folder that holds
+/// `tools/bin`, and the Allegro product the footprint runs start with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CadenceBinding {
+    pub root: PathBuf,
+    pub product: Option<String>,
+}
+
+/// How deep [`bind`] looks below the picked folder for a release.
+const BIND_SEARCH_DEPTH: usize = 3;
+
+/// Finds the Cadence release under `dir` and the Allegro product to use, once, so
+/// that an export can go straight to both instead of searching again.
+///
+/// `dir` may be the release itself (`...\SPB_26.1`), the folder holding the
+/// releases (`...\Cadence`, newest release wins) or a folder a few levels above.
+pub fn bind(dir: &Path) -> Result<CadenceBinding> {
+    let root = release_under(dir, BIND_SEARCH_DEPTH).ok_or_else(|| {
+        AppError::Other(format!(
+            "No Cadence release found in {} (looked for tools/bin/tclsh.exe, allegro.exe and orDb_Dll_Tcl64.dll)",
+            dir.display()
+        ))
+    })?;
+    Ok(CadenceBinding {
+        root,
+        product: detect_allegro_product(),
+    })
+}
+
+/// The Allegro product PCB Editor was last started with, or one its license
+/// cache lists; `None` when neither names one.
+pub fn detect_product() -> Option<String> {
+    detect_allegro_product()
+}
+
+/// `dir` when it is a release, else the newest `SPB_*` release in it, else the
+/// first release found up to `depth` folders further down.
+fn release_under(dir: &Path, depth: usize) -> Option<PathBuf> {
+    if is_cadence_root(dir) {
+        return Some(dir.to_path_buf());
+    }
+    if let Some(root) = spb_releases_in(dir)
+        .into_iter()
+        .find(|root| is_cadence_root(root))
+    {
+        return Some(root);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let mut folders: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders
+        .iter()
+        .find_map(|folder| release_under(folder, depth - 1))
+}
+
 fn is_cadence_root(root: &Path) -> bool {
     let bin = root.join("tools").join("bin");
     bin.join(exe("tclsh")).is_file()
@@ -1019,5 +1080,56 @@ mod tests {
         assert!(merged.contains("Arial") && !merged.contains("Courier"));
         assert!(merged.ends_with("<Package/></Lib>"));
         assert_eq!(adopt_library_defaults(parts, "<Lib/>"), parts);
+    }
+}
+
+#[cfg(test)]
+mod bind_tests {
+    use super::{exe, release_under};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn fake_release(root: &Path) {
+        let bin = root.join("tools").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in [
+            exe("tclsh"),
+            exe("allegro"),
+            "orDb_Dll_Tcl64.dll".to_string(),
+        ] {
+            fs::write(bin.join(name), b"").unwrap();
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("seex_bind_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn binds_the_release_itself_the_newest_one_or_one_further_down() {
+        let dir = scratch("releases");
+        let cadence = dir.join("EDA").join("Cadence");
+        fake_release(&cadence.join("SPB_17.4"));
+        fake_release(&cadence.join("SPB_26.1"));
+        // Not a release: no tools in it.
+        fs::create_dir_all(cadence.join("SPB_99.0")).unwrap();
+
+        let newest = cadence.join("SPB_26.1");
+        assert_eq!(release_under(&newest, 3), Some(newest.clone()));
+        assert_eq!(release_under(&cadence, 3), Some(newest.clone()));
+        assert_eq!(release_under(&dir, 3), Some(newest));
+        assert_eq!(release_under(&dir, 0), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_without_cadence_binds_nothing() {
+        let dir = scratch("empty");
+        fs::create_dir_all(dir.join("a").join("b")).unwrap();
+        assert_eq!(release_under(&dir, 3), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

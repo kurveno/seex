@@ -9,7 +9,7 @@
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
 
-use crate::ui::app::{ColorSlot, FileDialogKind, HintArea, InputSlot, SeexUi};
+use crate::ui::app::{ColorSlot, FileDialogKind, HintArea, InputSlot, PathField, SeexUi};
 use crate::ui::locale::Lang;
 use crate::ui::{components, locale, theme};
 
@@ -94,12 +94,77 @@ fn models_with_logo(result: &str) -> Option<String> {
         .filter(|parts| !parts.is_empty())
 }
 
+/// The symbol location as the Cadence back end takes it. An `.olb` is used as
+/// given. A folder stands for the default library in it, which makes the back
+/// end look for the numbered category libraries (`01_Resistors.olb` ...) there.
+pub(crate) fn symbol_library(value: &str) -> String {
+    let value = value.trim().trim_matches('"').trim();
+    if value.is_empty() || value.to_ascii_lowercase().ends_with(".olb") {
+        value.to_string()
+    } else {
+        crate::cadence::olb_in_folder(value)
+    }
+}
+
+/// Whether every Cadence output location is set.
+fn cadence_locations_set(state: &crate::monitor::MonitorState) -> bool {
+    [
+        &state.export_cadence_olb,
+        &state.export_cadence_footprint_dir,
+        &state.export_cadence_padstack_dir,
+        &state.export_cadence_model_dir,
+    ]
+    .iter()
+    .all(|value| !value.trim().is_empty())
+}
+
+/// Whether a Cadence export can start: the Cadence folder is bound and the four
+/// output locations are set.
+fn cadence_ready(state: &crate::monitor::MonitorState) -> bool {
+    !state.export_cadence_root.trim().is_empty() && cadence_locations_set(state)
+}
+
 impl SeexUi {
     pub(crate) fn export_page(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let cadence = self
+            .state
+            .lock()
+            .map(|state| state.export_target == "cadence")
+            .unwrap_or(false);
+        if cadence {
+            // The Cadence settings are taller than the others. Rather than let
+            // them squeeze the failure list to nothing in a short window, the
+            // list keeps a usable height and the page scrolls.
+            return div()
+                .id("export-page-scroll")
+                .flex()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .overflow_y_scroll()
+                .child(div().flex_shrink_0().child(self.export_run_panel(cx)))
+                .child(div().h(px(10.0)).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .child(self.export_settings_panel(window, cx)),
+                )
+                .child(div().h(px(10.0)).flex_shrink_0())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .flex_shrink_0()
+                        .min_h(px(190.0))
+                        .child(self.failed_ids_panel(cx)),
+                )
+                .into_any_element();
+        }
         div()
             .flex()
             .flex_col()
@@ -238,6 +303,12 @@ impl SeexUi {
                 )
             })
             .unwrap_or((0, false, None, None));
+        // A Cadence export needs a bound Cadence folder and its four locations.
+        let unbound = self
+            .state
+            .lock()
+            .map(|state| state.export_target == "cadence" && !cadence_ready(&state))
+            .unwrap_or(false);
 
         let mut body = div()
             .flex()
@@ -316,7 +387,7 @@ impl SeexUi {
             } else {
                 locale::t("Export Library", "导出库")
             },
-            matched_count > 0 && !running,
+            matched_count > 0 && !running && !unbound,
             cx.listener(|this, _event: &ClickEvent, _window, cx| {
                 this.start_export();
                 cx.notify();
@@ -383,7 +454,7 @@ impl SeexUi {
                 remove_model_logo: state.export_remove_model_logo,
                 cadence_root: state.export_cadence_root.clone(),
                 allegro_product: state.export_allegro_product.clone(),
-                cadence_olb: state.export_cadence_olb.clone(),
+                cadence_olb: symbol_library(&state.export_cadence_olb),
                 cadence_footprint_dir: state.export_cadence_footprint_dir.clone(),
                 cadence_padstack_dir: state.export_cadence_padstack_dir.clone(),
                 cadence_model_dir: state.export_cadence_model_dir.clone(),
@@ -393,6 +464,283 @@ impl SeexUi {
             }
         };
         crate::exporter::spawn_export(std::sync::Arc::clone(&self.state), request);
+    }
+
+    /// The Cadence part of the settings: the four output locations in place of
+    /// the export directory and library name, and the bound Cadence folder.
+    fn cadence_rows(
+        &mut self,
+        mut body: Div,
+        scope_row: Div,
+        toggles_row: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let bound = self
+            .state
+            .lock()
+            .map(|state| !state.export_cadence_root.trim().is_empty())
+            .unwrap_or(false);
+        let bind_error = self.cadence_bind_error.clone().map(|error| {
+            div()
+                .w_full()
+                .text_size(px(SMALL))
+                .text_color(theme::danger())
+                .child(error)
+        });
+
+        if !bound {
+            // Nothing else can work without Cadence, so this comes first.
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(components::fixed_label(locale::t(
+                            "Cadence folder:",
+                            "Cadence 目录:",
+                        )))
+                        .child(components::selectable(
+                            "cadence-bind",
+                            locale::t("Choose Cadence folder", "选择 Cadence 目录"),
+                            true,
+                            cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.start_file_dialog(FileDialogKind::PickCadenceRoot);
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child(locale::t(
+                            "Bind your Cadence folder before the first export: pick the folder Cadence is installed in (the release such as SPB_26.1, or a folder above it). The release and the Allegro product are found once and remembered, so exports start right away.",
+                            "首次导出前请先绑定 Cadence 目录：选择 Cadence 的安装目录（如 SPB_26.1，或其上级目录）。程序会找到其中的版本目录和 Allegro 产品并记住，之后导出无需再次查找。",
+                        )),
+                );
+            if let Some(error) = bind_error {
+                body = body.child(error);
+            }
+            return body;
+        }
+
+        let new_library = self
+            .state
+            .lock()
+            .map(|state| state.export_cadence_new_library)
+            .unwrap_or_default();
+        for (field, id, label) in [
+            (
+                PathField::Symbols,
+                "browse-symbols",
+                locale::t("Symbol library:", "符号库:"),
+            ),
+            (
+                PathField::Footprints,
+                "browse-footprints",
+                locale::t("Footprints:", "封装:"),
+            ),
+            (
+                PathField::Padstacks,
+                "browse-padstacks",
+                locale::t("Padstacks:", "焊盘:"),
+            ),
+            (
+                PathField::Models,
+                "browse-models",
+                locale::t("3D models:", "3D 模型:"),
+            ),
+        ] {
+            let input = self.input(field.input_slot(), window, cx);
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .child(components::fixed_label(label))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(Input::new(&input).text_size(px(20.0)).h(px(38.0))),
+                );
+            // One Browse for the symbols: an existing library to merge into, or
+            // the folder a new library is created in.
+            let dialog = match field {
+                PathField::Symbols if !new_library => FileDialogKind::PickOlb,
+                _ => FileDialogKind::PickCadenceFolder(field),
+            };
+            row = row.child(components::button(
+                id,
+                locale::t("Browse", "浏览"),
+                true,
+                cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                    this.start_file_dialog(dialog);
+                    cx.notify();
+                }),
+            ));
+            body = body.child(row);
+            if field == PathField::Symbols {
+                let mut modes = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .flex_1()
+                    .gap(px(12.0));
+                for (value, mode_id, mode_label) in [
+                    (
+                        false,
+                        "cadence-olb-merge",
+                        locale::t("Merge into existing library", "合并到现有库"),
+                    ),
+                    (
+                        true,
+                        "cadence-olb-new",
+                        locale::t("Create a new library", "自动新建库"),
+                    ),
+                ] {
+                    modes = modes.child(components::selectable(
+                        mode_id,
+                        mode_label,
+                        new_library == value,
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            if let Ok(mut state) = this.state.lock() {
+                                state.export_cadence_new_library = value;
+                            }
+                            this.mark_config_dirty();
+                            cx.notify();
+                        }),
+                    ));
+                }
+                body = body
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .w_full()
+                            .gap(px(12.0))
+                            .child(components::label_gutter())
+                            .child(modes),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .w_full()
+                            .gap(px(12.0))
+                            .child(components::label_gutter())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(SMALL))
+                                    .text_color(theme::muted())
+                                    .child(if new_library {
+                                        locale::t(
+                                            "A new library is created in this folder (or at this .olb path); an existing file is never overwritten, a new one named <name>_<date>_<time>.olb is made next to it.",
+                                            "在此文件夹（或此 .olb 路径）新建库；已有文件不会被覆盖，会在旁边新建 <名称>_<日期>_<时间>.olb。",
+                                        )
+                                    } else {
+                                        locale::t(
+                                            "Symbols are added to this library; parts already in it are kept. With numbered category libraries next to it (01_Resistors.olb, 07_ICs.olb ...), or when a folder is given, each part goes into the library of its kind.",
+                                            "符号加入此库，库中已有的器件保留。若旁边有编号分类库（01_Resistors.olb、07_ICs.olb ……），或填写的是文件夹，每个器件加入对应类别的库。",
+                                        )
+                                    }),
+                            ),
+                    );
+            }
+        }
+
+        let locations_set = self
+            .state
+            .lock()
+            .map(|state| cadence_locations_set(&state))
+            .unwrap_or(true);
+        if !locations_set {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(components::label_gutter())
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(SMALL))
+                            .text_color(theme::danger())
+                            .child(locale::t(
+                                "Set all four locations to export.",
+                                "四个位置都设置后才能导出。",
+                            )),
+                    ),
+            );
+        }
+
+        let root_input = self.input(InputSlot::CadenceRoot, window, cx);
+        let product_input = self.input(InputSlot::AllegroProduct, window, cx);
+        let parallel_input = self.input(InputSlot::Parallel, window, cx);
+        body = body
+            .child(scope_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(components::fixed_label(locale::t(
+                        "Cadence folder:",
+                        "Cadence 目录:",
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&root_input).text_size(px(20.0)).h(px(38.0))),
+                    )
+                    .child(components::button(
+                        "cadence-rebind",
+                        locale::t("Browse", "浏览"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_file_dialog(FileDialogKind::PickCadenceRoot);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(components::fixed_label(locale::t(
+                        "Allegro product:",
+                        "Allegro 产品:",
+                    )))
+                    .child(
+                        div()
+                            .w(px(320.0))
+                            .child(Input::new(&product_input).text_size(px(20.0)).h(px(38.0))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(BODY))
+                            .text_color(theme::muted())
+                            .child(locale::t("Parallel jobs:", "并行任务数:")),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.0))
+                            .child(Input::new(&parallel_input).h(px(30.0))),
+                    ),
+            );
+        if let Some(error) = bind_error {
+            body = body.child(error);
+        }
+        body.child(toggles_row)
     }
 
     fn export_settings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -567,27 +915,30 @@ impl SeexUi {
                     cx,
                 ));
             }
-            toggles = toggles.child(components::hint(
-                components::selectable(
-                    "toggle-append",
-                    locale::t("Append", "追加"),
-                    append,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        if let Ok(mut state) = this.state.lock() {
-                            let next = !state.export_append;
-                            state.set_export_append(next);
-                        }
-                        this.mark_config_dirty();
-                        cx.notify();
-                    }),
-                ),
-                locale::t(
-                    "Append: add to an existing library instead of overwriting",
-                    "追加：向已有库文件追加，而不是覆盖",
-                ),
-                HintArea::ExportToggles,
-                cx,
-            ));
+            // Cadence symbols are always added to the library they go to.
+            if target != "cadence" {
+                toggles = toggles.child(components::hint(
+                    components::selectable(
+                        "toggle-append",
+                        locale::t("Append", "追加"),
+                        append,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            if let Ok(mut state) = this.state.lock() {
+                                let next = !state.export_append;
+                                state.set_export_append(next);
+                            }
+                            this.mark_config_dirty();
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Append: add to an existing library instead of overwriting",
+                        "追加：向已有库文件追加，而不是覆盖",
+                    ),
+                    HintArea::ExportToggles,
+                    cx,
+                ));
+            }
         }
 
         toggles = toggles
@@ -727,73 +1078,77 @@ impl SeexUi {
             );
         }
 
-        body = body
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(components::fixed_label(locale::t(
-                        "Export directory:",
-                        "导出目录:",
-                    )))
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(Input::new(&path_input).text_size(px(20.0)).h(px(38.0))),
-                    )
-                    .child(components::button(
-                        "browse-export-dir",
-                        locale::t("Browse", "浏览"),
-                        true,
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            this.start_file_dialog(FileDialogKind::PickFolder);
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(scope_row)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(components::fixed_label(locale::t(
-                        "Library name:",
-                        "库名称:",
-                    )))
-                    .child(
-                        div()
-                            .w(px(320.0))
-                            .child(Input::new(&library_input).text_size(px(20.0)).h(px(38.0))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(BODY))
-                            .text_color(theme::muted())
-                            .child(locale::t("Parallel jobs:", "并行任务数:")),
-                    )
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .child(Input::new(&parallel_input).h(px(30.0))),
-                    ),
-            )
-            // These options have no label of their own, so they lead with the
-            // same gutter the labelled rows above use. Keeping the gutter
-            // outside the wrapping row lines every wrapped line up with `Full`
-            // and `SchLib`, rather than only the first.
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .w_full()
-                    .gap(px(12.0))
-                    .child(components::label_gutter())
-                    .child(toggles),
-            );
+        // These options have no label of their own, so they lead with the same
+        // gutter the labelled rows above use. Keeping the gutter outside the
+        // wrapping row lines every wrapped line up with `Full` and `SchLib`,
+        // rather than only the first.
+        let toggles_row = div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .gap(px(12.0))
+            .child(components::label_gutter())
+            .child(toggles);
+
+        if target == "cadence" {
+            body = self.cadence_rows(body, scope_row, toggles_row, window, cx);
+        } else {
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(components::fixed_label(locale::t(
+                            "Export directory:",
+                            "导出目录:",
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(Input::new(&path_input).text_size(px(20.0)).h(px(38.0))),
+                        )
+                        .child(components::button(
+                            "browse-export-dir",
+                            locale::t("Browse", "浏览"),
+                            true,
+                            cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                this.start_file_dialog(FileDialogKind::PickFolder);
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(scope_row)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(components::fixed_label(locale::t(
+                            "Library name:",
+                            "库名称:",
+                        )))
+                        .child(
+                            div()
+                                .w(px(320.0))
+                                .child(Input::new(&library_input).text_size(px(20.0)).h(px(38.0))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY))
+                                .text_color(theme::muted())
+                                .child(locale::t("Parallel jobs:", "并行任务数:")),
+                        )
+                        .child(
+                            div()
+                                .w(px(80.0))
+                                .child(Input::new(&parallel_input).h(px(30.0))),
+                        ),
+                )
+                .child(toggles_row);
+        }
 
         // The explanation for a toggle sits directly under the row, where it is
         // next to the button it describes and has room to be read in full.
@@ -817,6 +1172,20 @@ impl SeexUi {
 #[cfg(test)]
 mod tests {
     use super::failure_reason;
+    use super::symbol_library;
+
+    #[test]
+    fn a_symbol_folder_stands_for_the_default_library_in_it() {
+        assert_eq!(
+            symbol_library(r"D:\Libs\symbols"),
+            r"D:\Libs\symbols\Cadence_User_Libs.olb"
+        );
+        assert_eq!(
+            symbol_library(r" D:\Libs\symbols\07_ICs.OLB "),
+            r"D:\Libs\symbols\07_ICs.OLB"
+        );
+        assert_eq!(symbol_library("  "), "");
+    }
 
     #[test]
     fn names_the_reason_a_run_failed() {

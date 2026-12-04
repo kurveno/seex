@@ -8,6 +8,8 @@ pub mod classify;
 pub mod ipc7351;
 pub mod ipc7352;
 pub mod library_models;
+// The read-back of exported symbols and footprints, kept for the tests.
+#[cfg(test)]
 pub mod preview;
 pub mod shape_pad;
 pub mod step_mesh;

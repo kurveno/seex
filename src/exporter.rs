@@ -382,33 +382,6 @@ fn build_cadence_batch_options(
     }
 }
 
-/// Preview lookups for the locations this request exports to.
-pub fn cadence_preview_context(req: &ExportRequest) -> crate::cadence::preview::PreviewContext {
-    let options = build_cadence_batch_options(req, None);
-    crate::cadence::preview::PreviewContext::new(
-        &options.output,
-        &options.library_name,
-        &options.paths,
-        options.english_metadata,
-        options.export.keep_model_logo,
-    )
-}
-
-/// Settings that change what a preview shows.
-pub fn cadence_preview_key(req: &ExportRequest) -> String {
-    format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
-        normalize_output_path(&req.output_path),
-        resolve_library_name(req),
-        req.cadence_olb.trim(),
-        req.cadence_footprint_dir.trim(),
-        req.cadence_padstack_dir.trim(),
-        req.cadence_model_dir.trim(),
-        req.lcsc_english,
-        req.cadence_keep_model_logo,
-    )
-}
-
 fn non_empty(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty()).then_some(value)
