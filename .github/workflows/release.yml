@@ -31,19 +31,18 @@ jobs:
             asset_suffix: windows-aarch64
             binary: seex.exe
             archive: zip
-          - os: ubuntu-26.04
+          # Built on the oldest glibc we support (Ubuntu 22.04, glibc 2.35). glibc is
+          # backwards compatible, so this one package also runs on Debian 12+, Fedora 35+,
+          # newer Ubuntu, Arch and the rest; building on a newer runner would raise the
+          # requirement and leave the older distributions out.
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             asset_suffix: linux-x86_64
             binary: seex
             archive: tar.gz
-          - os: ubuntu-26.04-arm
+          - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             asset_suffix: linux-aarch64
-            binary: seex
-            archive: tar.gz
-          - os: macos-26-intel
-            target: x86_64-apple-darwin
-            asset_suffix: macos-x86_64
             binary: seex
             archive: tar.gz
           - os: macos-26
@@ -172,51 +171,10 @@ jobs:
           path: |
             ${{ env.ASSETS }}
 
-  build-linux-distro:
-    name: build ${{ matrix.asset_suffix }}
-    runs-on: ubuntu-26.04
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - container: fedora:latest
-            asset_suffix: fedora-x86_64
-            install: dnf install -y git ca-certificates rust cargo gcc gcc-c++ make pkgconf-pkg-config openssl-devel libX11-devel libXi-devel libxcb-devel libXcursor-devel libXrandr-devel libXinerama-devel libxkbcommon-devel libxkbcommon-x11-devel wayland-devel mesa-libGL-devel mesa-libEGL-devel gtk3-devel dbus-devel systemd-devel
-          - container: archlinux:latest
-            asset_suffix: arch-x86_64
-            install: sed -i "/^DisableSandbox/d; /^\[options\]/a DisableSandbox" /etc/pacman.conf && pacman -Syu --noconfirm --needed git ca-certificates base-devel rust cargo pkgconf openssl libx11 libxi libxcb libxcursor libxrandr libxinerama libxkbcommon libxkbcommon-x11 wayland mesa gtk3 dbus systemd-libs
-
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v7
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-
-      - name: Build in distro container
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="seex-${RELEASE_TAG}-${{ matrix.asset_suffix }}"
-          docker run --rm \
-            -v "$PWD:/work" -w /work \
-            -e PACKAGE_NAME="$name" \
-            '${{ matrix.container }}' \
-            bash -lc '${{ matrix.install }} && cargo test --locked && cargo build --release --locked --bin seex && mkdir -p "dist/$PACKAGE_NAME" && cp target/release/seex "dist/$PACKAGE_NAME/"'
-          tar -czf "$name.tar.gz" -C dist "$name"
-          echo "ASSETS=$name.tar.gz" >> "$GITHUB_ENV"
-
-      - name: Upload distro artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: seex-${{ inputs.tag }}-${{ matrix.asset_suffix }}
-          path: ${{ env.ASSETS }}
-
   publish:
     name: publish GitHub release
     runs-on: ubuntu-26.04
-    needs: [build, build-linux-distro]
+    needs: [build]
     steps:
       - name: Check out release notes
         uses: actions/checkout@v7
