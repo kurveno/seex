@@ -31,11 +31,11 @@
 
 ### Cadence (OrCAD Capture / Allegro)
 
-- Export `Capture` schematic symbols: one `Library XML` file, which `Capture` converts to an `.olb` with `File > Import > Library XML`.
-- Export `Allegro` footprints: one `SKILL` script per footprint plus one library script; run `skill load("<library>_allegro/<library>.il")` in the `Allegro PCB Editor` command window to generate the `.dra`, `.psm` and `.pad` files in the same folder.
+- Bind the `Cadence` installation folder on the **Export** page once, before the first export.
+- `seex` runs the local `tclsh` and `allegro.exe` to build the `.olb`, `.dra`, `.psm` and `.pad`; no importing or `SKILL` loading inside `Cadence`.
 - Export `3D` models (`step`), with the model already mapped into the footprint at the position EasyEDA uses.
 - Standard packages (chip resistors and capacitors, `SOT`, `SOD`, `SOIC`, `QFN`, ...) get lands calculated per `IPC-7352` and checked against the manufacturer's; other packages keep the manufacturer's lands, with silkscreen, assembly layer and place bound generated per `IPC-7352`.
-- `seex` itself calls no Cadence program; the import is done by you inside `Cadence`.
+- Output goes to `<output>/<library>_cadence/` by default.
 
 ### Shared
 
@@ -147,7 +147,7 @@
 
 - `KiCad 9.0` ~ `Latest`
 - `Altium Designer 23.x` ~ `Latest`
-- `Cadence SPB 26.1` (OrCAD X Capture / Allegro X); the `Allegro` footprint scripts need a release that supports `SKILL` (`Allegro PCB Designer` or `OrCAD PCB Designer Professional`)
+- `Cadence SPB 25.1` ~ `26.1` (OrCAD X Capture / Allegro X); a licensed `Allegro` product is required
 
 ## 🚀 Install and Use
 
@@ -168,7 +168,7 @@ The executable is written to `target/release/seex.exe`.
 ### Basic flow
 
 1. On the `Monitor` page, copy a part number from the LCSC store (e.g. `C2040`), or import an ID file.
-2. Open the `Export` page and choose the `Altium`, `KiCad` or `Cadence` target and the export scope.
+2. Open the `Export` page and choose the `Altium`, `KiCad` or `Cadence` target and the export scope; for `Cadence`, bind the installation folder first.
 3. Click `Export library`, then pick up the generated library files from the output folder.
 
 ## 📖 Project History

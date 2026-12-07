@@ -31,11 +31,11 @@
 
 ### Cadence（OrCAD Capture / Allegro）
 
-- 导出 `Capture` 原理图符号：一个 `Library XML` 文件，在 `Capture` 中通过 `File > Import > Library XML` 转换为 `.olb`。
-- 导出 `Allegro` 封装：每个封装一个 `SKILL` 脚本，外加一个库脚本；在 `Allegro PCB Editor` 的命令窗口执行 `skill load("<库>_allegro/<库>.il")`，即在同一目录生成 `.dra`、`.psm` 和 `.pad`。
+- 首次导出前在「导出」页绑定 `Cadence` 安装目录，之后无需再设置。
+- 直接调用本机的 `tclsh` 与 `allegro.exe` 生成 `.olb`、`.dra`、`.psm`、`.pad`，无需在 `Cadence` 中手动导入或加载 `SKILL`。
 - 导出 `3D` 模型（`step`），封装中已按立创EDA的位置映射好模型。
 - 标准封装（贴片阻容、`SOT`、`SOD`、`SOIC`、`QFN` 等）按 `IPC-7352` 计算焊盘并核对厂家焊盘；其余封装保留厂家焊盘，按 `IPC-7352` 规则生成丝印、装配层和占位区。
-- `seex` 本身不调用任何 `Cadence` 程序，导入由用户在 `Cadence` 中完成。
+- 输出默认在 `<输出目录>/<库名>_cadence/`。
 
 ### 共同特性
 
@@ -147,7 +147,7 @@
 
 - `KiCad 9.0` ~ `Latest`
 - `Altium Designer 23.x` ~ `Latest`
-- `Cadence SPB 26.1`（OrCAD X Capture / Allegro X）；`Allegro` 封装脚本需要支持 `SKILL` 的版本（`Allegro PCB Designer` 或 `OrCAD PCB Designer Professional`）
+- `Cadence SPB 25.1` ~ `26.1`（OrCAD X Capture / Allegro X），需要可用的 `Allegro` 产品许可
 
 ## 🚀 安装与使用
 
@@ -168,7 +168,7 @@ cargo build --release
 ### 基本流程
 
 1. 在 `监听` 页复制立创商城的器件编号（如 `C2040`），或手动导入 ID 文件。
-2. 进入 `导出` 页，选择 `Altium`、`KiCad` 或 `Cadence` 目标与导出范围。
+2. 进入 `导出` 页，选择 `Altium`、`KiCad` 或 `Cadence` 目标与导出范围；`Cadence` 需先绑定安装目录。
 3. 点击 `导出库`，完成后到输出目录取用生成的库文件。
 
 ## 📖 项目历程
