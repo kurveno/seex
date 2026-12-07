@@ -133,6 +133,13 @@ pub enum FileDialogKind {
     PickCadenceRoot,
 }
 
+impl FileDialogKind {
+    /// Whether the dialog picks a folder rather than a file.
+    pub fn wants_folder(self) -> bool {
+        !matches!(self, FileDialogKind::SaveCsv | FileDialogKind::PickOlb)
+    }
+}
+
 /// The four output locations of a Cadence export.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PathField {
@@ -412,11 +419,15 @@ pub fn run() {
             let view = cx.new(|cx| SeexUi::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(theme::app_bg()))
         });
-        if let Err(error) = opened {
-            eprintln!("SeEx: could not open its window: {error}");
-        } else {
-            round_window_corners();
-        }
+        // gpui-kit 0.13 opens the window asynchronously: round its corners once it exists.
+        cx.spawn(async move |cx| {
+            let _ = &cx;
+            match opened.await {
+                Ok(_) => round_window_corners(),
+                Err(error) => eprintln!("SeEx: could not open its window: {error}"),
+            }
+        })
+        .detach();
 
         // Ask again once the window is mapped: some compositors ignore the
         // preference when it arrives with the very first frame.
@@ -966,16 +977,23 @@ impl SeexUi {
         Some((latest, url))
     }
 
-    pub fn start_file_dialog(&mut self, kind: FileDialogKind) {
+    pub fn start_file_dialog(&mut self, kind: FileDialogKind, cx: &mut Context<Self>) {
         if self.file_dialog_running {
             return;
         }
         self.file_dialog_running = true;
         self.file_dialog_start_time = Some(Instant::now());
-        // Open where the field already points: browsing used to start in whatever folder
-        // the system remembered, which is not the folder the user typed above it.
-        let current = self.path_for_dialog(kind);
-        let (directory, name) = start_at(&current);
+        // Open where the box points: browsing used to start in whatever folder the system
+        // remembered, which is not the folder the user typed above it. The text the user
+        // sees wins over the copy kept in the state, so a half-finished edit still counts.
+        let typed = self
+            .dialog_slot(kind)
+            .map(|slot| self.input_value(slot, cx));
+        let current = match typed {
+            Some(typed) if !typed.trim().is_empty() => typed,
+            _ => self.path_for_dialog(kind),
+        };
+        let (directory, name) = start_at(&current, kind.wants_folder());
         let sender = self.file_dialog_tx.clone();
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new();
@@ -1005,7 +1023,18 @@ impl SeexUi {
         });
     }
 
-    /// The path a dialog of this kind should start from: the text of the field it edits.
+    /// The text box a dialog of this kind edits.
+    fn dialog_slot(&self, kind: FileDialogKind) -> Option<InputSlot> {
+        match kind {
+            FileDialogKind::SaveCsv => Some(InputSlot::MatchedPath),
+            FileDialogKind::PickFolder => Some(InputSlot::ExportPath),
+            FileDialogKind::PickCadenceFolder(field) => Some(field.input_slot()),
+            FileDialogKind::PickOlb => Some(InputSlot::CadenceOlb),
+            FileDialogKind::PickCadenceRoot => Some(InputSlot::CadenceRoot),
+        }
+    }
+
+    /// The path a dialog of this kind should start from when its box is empty.
     fn path_for_dialog(&self, kind: FileDialogKind) -> String {
         let Ok(state) = self.state.lock() else {
             return String::new();
@@ -1689,25 +1718,46 @@ pub fn copy_to_clipboard(text: &str) {
     }
 }
 
-/// Where a file dialog should open for `value`: the folder it names, or the folder that
-/// holds the file it names, plus the file name when there is one.
-fn start_at(value: &str) -> (Option<PathBuf>, Option<String>) {
-    let trimmed = value.trim().trim_matches('"');
+/// Where a file dialog should open for `value`.
+///
+/// `folder` says which kind of picker it is: a folder picker opens the nearest existing
+/// ancestor of the value (the folder itself may not exist yet), while a file picker opens
+/// the nearest existing ancestor of the value's parent and fills in the file name.
+fn start_at(value: &str, folder: bool) -> (Option<PathBuf>, Option<String>) {
+    let trimmed = value.trim().trim_matches(['"', ' ']);
     if trimmed.is_empty() {
         return (None, None);
     }
     let path = PathBuf::from(trimmed);
-    if path.is_dir() {
-        return (Some(path), None);
+    let name = (!folder)
+        .then(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+        })
+        .flatten();
+    // A path the user is about to create does not exist yet: walk up to the first folder
+    // that does, so the dialog still opens where they are working.
+    let mut candidate = if folder {
+        path
+    } else {
+        match path.parent() {
+            Some(parent) => parent.to_path_buf(),
+            None => return (None, name),
+        }
+    };
+    loop {
+        if candidate.is_dir() {
+            // Hand the shell a real, native path: the fields store forward slashes, and
+            // `SHCreateItemFromParsingName` is happiest with the canonical form (`rfd`
+            // strips the `\\?\` prefix itself).
+            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            return (Some(canonical), name);
+        }
+        match candidate.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => candidate = parent.to_path_buf(),
+            _ => return (None, name),
+        }
     }
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string());
-    let directory = path
-        .parent()
-        .filter(|parent| parent.is_dir())
-        .map(std::path::Path::to_path_buf);
-    (directory, name)
 }
 
 #[cfg(test)]
@@ -1718,7 +1768,8 @@ mod tests {
     #[test]
     fn a_folder_value_opens_the_dialog_there() {
         let dir = std::env::temp_dir();
-        let (directory, name) = start_at(&dir.to_string_lossy());
+        let (directory, name) = start_at(&dir.to_string_lossy(), true);
+        let dir = std::fs::canonicalize(&dir).unwrap();
         assert_eq!(directory, Some(dir));
         assert_eq!(name, None);
     }
@@ -1726,19 +1777,31 @@ mod tests {
     #[test]
     fn a_file_value_opens_its_folder_with_the_name_filled_in() {
         let file = std::env::temp_dir().join("seex-dialog-test.csv");
-        let (directory, name) = start_at(&file.to_string_lossy());
-        assert_eq!(directory, Some(std::env::temp_dir()));
+        let (directory, name) = start_at(&file.to_string_lossy(), false);
+        let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        assert_eq!(directory, Some(temp));
         assert_eq!(name.as_deref(), Some("seex-dialog-test.csv"));
     }
 
     #[test]
+    fn a_folder_that_does_not_exist_yet_opens_its_parent() {
+        // The export directory the user is about to create.
+        let parent = std::env::temp_dir();
+        let value = parent.join("seex-not-created-yet");
+        let (directory, name) = start_at(&value.to_string_lossy(), true);
+        let parent = std::fs::canonicalize(&parent).unwrap();
+        assert_eq!(directory, Some(parent));
+        assert_eq!(name, None);
+    }
+
+    #[test]
     fn an_empty_or_unknown_value_leaves_the_dialog_alone() {
-        assert_eq!(start_at(""), (None, None));
-        assert_eq!(start_at("  \"\"  "), (None, None));
+        assert_eq!(start_at("", true), (None, None));
+        assert_eq!(start_at("  \"\"  ", true), (None, None));
         // A folder that no longer exists cannot be opened; the dialog falls back to the
         // system default rather than failing.
         let missing = PathBuf::from("Z:/definitely/missing/folder");
-        let (directory, _) = start_at(&missing.to_string_lossy());
+        let (directory, _) = start_at(&missing.to_string_lossy(), true);
         assert_eq!(directory, None);
     }
 }
