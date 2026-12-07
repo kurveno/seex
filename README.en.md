@@ -243,3 +243,7 @@ This project uses the custom **SeEx Non-Commercial Share-Alike License 1.0**: st
 ## Copyright Notice
 
 `Altium` and `Altium Designer` are trademarks of Altium Limited; `Cadence`, `OrCAD` and `Allegro` are trademarks of Cadence Design Systems, Inc.; `LCSC`, `LCEDA` and `JLC` are trademarks of Shenzhen JLC Technology Group Co., Ltd. `KiCad` is the name and mark of the KiCad project and its developer community, released under the GPL. This project is not affiliated with or endorsed by any of these companies or projects; the names are used only to describe compatibility.
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/chart?repos=kurveno/seex&type=date&legend=top-left)](https://www.star-history.com/?repos=kurveno%2Fseex&type=date&legend=top-left)
