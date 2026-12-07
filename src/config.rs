@@ -71,6 +71,17 @@ pub struct ExportConfig {
     /// `None` is the "no colour" choice: the symbol body is exported without a
     /// fill rather than painted in some default.
     pub schematic_fill_color: Option<[u8; 3]>,
+    pub cadence_root: String,
+    pub allegro_product: String,
+    /// Cadence output locations; empty = default layout under the export directory.
+    pub cadence_olb: String,
+    pub cadence_footprint_dir: String,
+    pub cadence_padstack_dir: String,
+    pub cadence_model_dir: String,
+    /// Keep the EasyEDA logo on downloaded 3D models (removed by default).
+    pub cadence_keep_model_logo: bool,
+    /// Write symbols into a new Capture library instead of merging them.
+    pub cadence_new_library: bool,
     /// Rebuild downloaded 3D models without the EasyEDA logo; on unless turned off.
     pub remove_model_logo: bool,
 }
@@ -93,6 +104,14 @@ impl Default for ExportConfig {
             // Preserve the existing Altium symbol colors as the initial choices.
             schematic_stroke_color: [11, 56, 104],
             schematic_fill_color: Some([255, 255, 224]),
+            cadence_root: String::new(),
+            allegro_product: String::new(),
+            cadence_olb: String::new(),
+            cadence_footprint_dir: String::new(),
+            cadence_padstack_dir: String::new(),
+            cadence_model_dir: String::new(),
+            cadence_keep_model_logo: false,
+            cadence_new_library: false,
             remove_model_logo: true,
         }
     }

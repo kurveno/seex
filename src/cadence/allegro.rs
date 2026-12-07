@@ -1,23 +1,21 @@
 //! Allegro / OrCAD PCB Editor footprint export.
 //!
 //! Allegro package symbols (`.dra` / `.psm`) and padstacks (`.pad`) are binary and
-//! undocumented, and only Allegro itself writes them. SeEx therefore writes one
-//! self-contained SKILL script per footprint, plus one library script that builds
-//! them all: loaded in Allegro PCB Editor (`skill load("…/<library>.il")`), it opens a
-//! new package symbol drawing for each footprint, runs its script and saves the
-//! `.dra`, `.psm` and `.pad` files next to the scripts. Each footprint script can
-//! also be loaded on its own into an empty package symbol drawing.
+//! undocumented, so SeEx writes one self-contained SKILL script per footprint. Loaded
+//! into an empty *Package symbol* drawing, the script creates the padstacks (and writes
+//! them to disk as `.pad` files), places the pins, draws silkscreen / assembly
+//! outlines, the place bound and the reference designator labels. Saving the drawing
+//! then produces the `.dra` and `.psm`.
 //!
-//! A script creates the padstacks, places the pins, draws the silkscreen, the place
-//! bound and the reference designator labels, and maps the STEP model. Every
-//! Allegro call that has varied between releases runs under `errset` with a
+//! Every Allegro call that has varied between releases runs under `errset` with a
 //! fallback, so a single unsupported call degrades one feature instead of aborting.
-//! SKILL needs Allegro PCB Designer or OrCAD PCB Designer Professional; the base
-//! OrCAD PCB Designer tier does not run it.
+//! Note that SKILL is not available in the base OrCAD PCB Designer tier.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use crate::cadence::shape_pad;
+use crate::cadence::text_rules::{self, PadBox, PlacedText, SILK_BLOCK};
 use crate::kicad::footprint::{KiArc, KiCircle, KiFootprint, KiLine, KiPad, PadShape, PadType};
 
 /// EasyEDA footprint unit: 10 mil.
@@ -33,99 +31,130 @@ const PLACE_BOUND_CLEARANCE_MM: f64 = 0.25;
 const MAX_SYMBOL_NAME: usize = 31;
 const MAX_PADSTACK_NAME: usize = 20;
 
-const SILK_TOP: &str = "PACKAGE GEOMETRY/SILKSCREEN_TOP";
+pub(crate) const SILK_TOP: &str = "PACKAGE GEOMETRY/SILKSCREEN_TOP";
 /// The silkscreen reference designator sits this far above the place bound (its
 /// baseline; Allegro anchors text at the baseline), centred over the part.
-const REFDES_GAP_MM: f64 = 0.3;
+pub(crate) const REFDES_GAP_MM: f64 = 0.2;
 
 // Line widths and text sizes follow the KiCad Library Conventions F5.1 / F5.2,
-// which put the IPC drawing layers into numbers:
+// which put IPC-7351B's drawing layers into numbers:
 /// Silkscreen lines: 0.12 mm nominal (F5.1).
 pub const SILK_LINE_MM: f64 = 0.12;
 /// Assembly (fabrication) lines: 0.10 mm (F5.2).
 pub const ASSEMBLY_LINE_MM: f64 = 0.10;
-/// Silkscreen reference designator: 1.0 mm high, 0.15 mm strokes (F5.1) on
-/// parts wide enough for it; on small parts it shrinks with the part, down to
-/// 0.6 mm, so the label is about as wide as the part.
-pub const SILK_TEXT_MM: f64 = 1.0;
-pub const SILK_TEXT_MIN_MM: f64 = 0.6;
 /// Silkscreen strokes never go below this, whatever the text height.
 pub const SILK_STROKE_MIN_MM: f64 = 0.10;
-
-/// Height of the silkscreen reference designator `label` over a part whose
-/// place bound is `bound`: the label (at least three characters) spans the
-/// part's width, between 0.6 and 1.0 mm high.
-pub fn silk_refdes_height(bound: Option<(f64, f64, f64, f64)>, label: &str) -> f64 {
-    let Some((x1, _, x2, _)) = bound else {
-        return SILK_TEXT_MM;
-    };
-    let chars = label.chars().count().max(3) as f64;
-    ((x2 - x1) / (chars * CHAR_ADVANCE)).clamp(SILK_TEXT_MIN_MM, SILK_TEXT_MM)
-}
 
 /// Stroke width for silkscreen text `height` mm high: 15 %, at least 0.10 mm.
 pub fn silk_stroke(height: f64) -> f64 {
     (height * 0.15).max(SILK_STROKE_MIN_MM)
 }
-/// Assembly reference designator: 0.5-1.0 mm high, scaled so about four
-/// characters fit the body; strokes 15 % of the height (F5.2).
-pub const ASSEMBLY_TEXT_MIN_MM: f64 = 0.5;
-pub const ASSEMBLY_TEXT_MAX_MM: f64 = 1.0;
-/// Text block used for the silkscreen reference designator.
-const SILK_TEXT_BLOCK: u32 = 3;
-/// Text block used for the assembly reference designator.
-const ASSEMBLY_TEXT_BLOCK: u32 = 2;
-/// Advance of one character as a fraction of the text height.
-const CHAR_ADVANCE: f64 = 0.9;
 
-/// Height, rotation and position of the assembly reference designator `label`
-/// for a body `(x1, y1, x2, y2)`: centred on the component along its long
-/// axis, scaled so the label (at least three characters) fits, 0.5-1.0 mm.
-pub fn assembly_refdes_layout(
-    body: Option<(f64, f64, f64, f64)>,
-    label: &str,
-) -> (f64, f64, f64, f64) {
-    let chars = label.chars().count().max(3) as f64;
-    let Some((x1, y1, x2, y2)) = body else {
-        return (ASSEMBLY_TEXT_MAX_MM, 0.0, 0.0, -ASSEMBLY_TEXT_MAX_MM / 2.0);
-    };
-    let (w, h) = (x2 - x1, y2 - y1);
-    let (major, minor, rotation) = if h > w { (h, w, 90.0) } else { (w, h, 0.0) };
-    let (cx, cy) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
-    let height = (major / (chars * CHAR_ADVANCE))
-        .min(minor * 0.9)
-        .clamp(ASSEMBLY_TEXT_MIN_MM, ASSEMBLY_TEXT_MAX_MM);
-    // Centred on the component: the baseline half a text height below (or
-    // beside) the centre.
-    if rotation == 0.0 {
-        (height, rotation, cx, cy - height / 2.0)
-    } else {
-        (height, rotation, cx + height / 2.0, cy)
-    }
+// Text sizes and positions come from `text_rules`: one text block table for the
+// whole library, blocks picked from each part's own pad and body dimensions.
+
+/// Size of the pads as the text rules see them, in drawing order.
+pub(crate) fn pad_boxes(drawing: &FootprintDrawing) -> Vec<PadBox> {
+    drawing
+        .pads
+        .iter()
+        .map(|p| PadBox::new(p.number.as_deref(), p.x, p.y, p.width, p.height, p.rotation))
+        .collect()
 }
+
+/// `seex_pin_style` call that puts the next pin's number where `text` says,
+/// for a pin at `(x, y)`.
+pub(crate) fn pin_style_call(text: &PlacedText, x: f64, y: f64) -> String {
+    format!(
+        "seex_pin_style({} {} {} {})",
+        text.block,
+        f(text.x - x),
+        f(text.y - y),
+        f(text.rotation)
+    )
+}
+
 const SILK_BOTTOM: &str = "PACKAGE GEOMETRY/SILKSCREEN_BOTTOM";
 const ASSY_TOP: &str = "PACKAGE GEOMETRY/ASSEMBLY_TOP";
 const ASSY_BOTTOM: &str = "PACKAGE GEOMETRY/ASSEMBLY_BOTTOM";
-const PLACE_BOUND_TOP: &str = "PACKAGE GEOMETRY/PLACE_BOUND_TOP";
+pub(crate) const PLACE_BOUND_TOP: &str = "PACKAGE GEOMETRY/PLACE_BOUND_TOP";
 
 /// A generated Allegro footprint script.
 #[derive(Debug, Clone)]
 pub struct AllegroFootprint {
+    /// Package symbol name (lower case, as Allegro stores it).
+    pub name: String,
     /// Complete, self-contained SKILL script.
     pub script: String,
+    /// Padstacks the script creates (written next to the script as `.pad`).
+    pub padstacks: Vec<String>,
     /// Non-fatal conversion notes.
     pub warnings: Vec<String>,
+    /// What the script draws, for previews (mm, Y up, Allegro layer names).
+    pub drawing: FootprintDrawing,
 }
 
-/// What a script draws, kept to place the reference designators (mm, Y up).
+/// Geometry an Allegro footprint script creates, mirrored for previews.
 #[derive(Debug, Clone, Default)]
-struct Drawing {
-    /// Pad centres and the half size of the larger pad side.
-    pads: Vec<(f64, f64, f64)>,
-    /// Lines and arcs as polylines: layer and points.
-    lines: Vec<(String, Vec<(f64, f64)>)>,
-    /// Circles: layer, centre and radius.
-    circles: Vec<(String, (f64, f64), f64)>,
+pub struct FootprintDrawing {
+    pub pads: Vec<DrawnPad>,
+    /// Filled shapes (custom pad outlines): layer and outline.
+    pub shapes: Vec<(String, Vec<(f64, f64)>)>,
+    /// Lines and arcs as polylines: layer, width and points.
+    pub lines: Vec<(String, f64, Vec<(f64, f64)>)>,
+    /// Circles: layer, width, centre, radius and fill.
+    pub circles: Vec<(String, f64, (f64, f64), f64, bool)>,
+    pub place_bound: Option<(f64, f64, f64, f64)>,
+    pub texts: Vec<DrawnText>,
+}
+
+/// A text item of the footprint: anchored at its baseline centre (Allegro's
+/// `center` justification), `height` mm tall, turned `rotation` degrees.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnText {
+    pub layer: String,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+    pub rotation: f64,
+}
+
+/// One placed pin with its padstack.
+#[derive(Debug, Clone)]
+pub struct DrawnPad {
+    pub number: Option<String>,
+    pub padstack: String,
+    /// `CIRCLE`, `SQUARE`, `RECTANGLE` or `OBLONG`.
+    pub figure: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub rotation: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Drill size (x, y) for drilled pads; equal values for a round hole.
+    pub drill: Option<(f64, f64)>,
+    pub plated: bool,
+    pub bottom: bool,
+    /// Soldermask opening grows by this much over the copper.
+    pub mask_expansion: f64,
+    /// Layers the padstack defines, as Allegro reports them.
+    pub layers: Vec<(&'static str, &'static str)>,
+    /// Rounded or chamfered corners (`ROUNDED_RECTANGLE` / `CHAMFERED_RECTANGLE`).
+    pub corners: Option<Corners>,
+    /// Copper outline of a custom-shaped (`SHAPE`) pad, relative to the pin
+    /// (mm, Y up, before rotation).
+    pub outline: Option<Vec<(f64, f64)>>,
+}
+
+/// Corner treatment of a rounded or chamfered rectangle pad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corners {
+    /// Corner radius, or the chamfer's leg length, in mm.
+    pub size: f64,
+    pub chamfer: bool,
+    /// Upper left, upper right, lower right, lower left (Allegro's `UL UR LR LL`).
+    pub which: [bool; 4],
 }
 
 /// Allegro-safe lower-case identifier (`[a-z0-9_-]`), truncated to `max_len`.
@@ -165,12 +194,180 @@ pub fn footprint_name_for(lcsc_id: &str, title: &str) -> String {
     allegro_identifier(&format!("{}_{}", lcsc_id, title), MAX_SYMBOL_NAME)
 }
 
-/// Rotation (degrees) and offset (mm) of a STEP model on its footprint, in
-/// Allegro's axes (Y up).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct StepTransform {
-    pub rotation: [f64; 3],
-    pub offset: [f64; 3],
+/// Package symbol name from EasyEDA's package name, so every part with the same
+/// package shares one footprint and one 3D model: `R0402` -> `r0402`,
+/// `SOT-23-5_L2.9-W1.6-P0.95-LS2.8-BR` -> `sot23-5`, `LED-SMD_L1.6-W0.8-R-RD` ->
+/// `led0603`, `QFN-56_L7.0-W7.0-P0.40-BL-EP3.2` -> `qfn56_7x7`. Packages that are not
+/// a standard family keep their whole name (`usb-c-smd_type-c-31-m-12`). `None`
+/// when EasyEDA gives no package name.
+pub fn package_footprint_name(package: &str) -> Option<String> {
+    let package = package.trim();
+    if package.is_empty() {
+        return None;
+    }
+    let upper = package.to_ascii_uppercase();
+    let (base, rest) = upper.split_once('_').unwrap_or((upper.as_str(), ""));
+    let dims = package_dimensions(rest);
+
+    // Chip parts that already carry their size: R0402, C0603, LED0603, FB0805 ...
+    if let Some((prefix, code)) = split_chip_code(base) {
+        return Some(allegro_identifier(
+            &format!("{prefix}{code}"),
+            MAX_SYMBOL_NAME,
+        ));
+    }
+    // Generic chip outline with a size: LED-SMD_L1.6-W0.8 -> LED0603.
+    if let Some(prefix) = base.strip_suffix("-SMD") {
+        if let Some(code) = dims.and_then(|(l, w)| chip_size_code(l, w)) {
+            if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Some(allegro_identifier(
+                    &format!("{prefix}{code}"),
+                    MAX_SYMBOL_NAME,
+                ));
+            }
+        }
+    }
+    // Standard families: SOT-23-5 -> SOT23-5, SOD-323 -> SOD323, LQFP-48 -> LQFP48.
+    if let Some((family, compact)) = compact_family(base) {
+        let sized = SIZED_FAMILIES.contains(&family.as_str());
+        let name = match dims {
+            Some((l, w)) if sized => format!("{compact}_{}X{}", size_text(l), size_text(w)),
+            _ => compact,
+        };
+        return Some(allegro_identifier(&name, MAX_SYMBOL_NAME));
+    }
+    Some(short_identifier(package))
+}
+
+/// Families whose body size varies for the same pin count (named with the size).
+const SIZED_FAMILIES: [&str; 22] = [
+    "QFN", "DFN", "VQFN", "WQFN", "UQFN", "TQFN", "TDFN", "UDFN", "WDFN", "LGA", "BGA", "QFP",
+    "LQFP", "TQFP", "SON", "WSON", "VSON", "SOP", "SOIC", "SSOP", "TSSOP", "MSOP",
+];
+
+/// `L7.0-W7.0-P0.50-...` -> (7.0, 7.0).
+fn package_dimensions(rest: &str) -> Option<(f64, f64)> {
+    let mut length = None;
+    let mut width = None;
+    for token in rest.split(['-', '_']) {
+        if let Some(v) = token.strip_prefix('L').and_then(|v| v.parse::<f64>().ok()) {
+            length.get_or_insert(v);
+        } else if let Some(v) = token.strip_prefix('W').and_then(|v| v.parse::<f64>().ok()) {
+            width.get_or_insert(v);
+        }
+    }
+    Some((length?, width?))
+}
+
+/// `R0402` -> ("R", "0402"): up to three letters followed by exactly four digits.
+fn split_chip_code(base: &str) -> Option<(&str, &str)> {
+    let digits_at = base.find(|c: char| c.is_ascii_digit())?;
+    let (prefix, code) = base.split_at(digits_at);
+    (!prefix.is_empty()
+        && prefix.len() <= 3
+        && prefix.chars().all(|c| c.is_ascii_alphabetic())
+        && code.len() == 4
+        && code.chars().all(|c| c.is_ascii_digit()))
+    .then_some((prefix, code))
+}
+
+/// Imperial chip size code for a body of `l` x `w` mm.
+fn chip_size_code(l: f64, w: f64) -> Option<&'static str> {
+    const SIZES: [(f64, f64, &str); 9] = [
+        (0.4, 0.2, "01005"),
+        (0.6, 0.3, "0201"),
+        (1.0, 0.5, "0402"),
+        (1.6, 0.8, "0603"),
+        (2.0, 1.25, "0805"),
+        (3.2, 1.6, "1206"),
+        (3.2, 2.5, "1210"),
+        (5.0, 2.5, "2010"),
+        (6.4, 3.2, "2512"),
+    ];
+    SIZES
+        .iter()
+        .find(|(sl, sw, _)| (l - sl).abs() <= 0.1 && (w - sw).abs() <= 0.1)
+        .map(|(_, _, code)| *code)
+}
+
+/// `SOT-23-5` -> ("SOT", "SOT23-5"), `DO-214AC` -> ("DO", "DO214AC").
+fn compact_family(base: &str) -> Option<(String, String)> {
+    let mut parts = base.split('-');
+    let family = parts.next()?;
+    if family.is_empty() || !family.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let size = parts.next()?;
+    if !size.starts_with(|c: char| c.is_ascii_digit())
+        || !size.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let compact = match parts.next() {
+        Some(pins) if !pins.is_empty() && pins.chars().all(|c| c.is_ascii_digit()) => {
+            format!("{family}{size}-{pins}")
+        }
+        Some(_) => return None,
+        None => format!("{family}{size}"),
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((family.to_string(), compact))
+}
+
+/// 7.0 -> "7", 3.5 -> "3P5" (Allegro names cannot hold a dot).
+fn size_text(mm: f64) -> String {
+    format!("{}", (mm * 100.0).round() / 100.0).replace('.', "P")
+}
+
+/// Allegro identifier for a long name: kept whole when it fits, otherwise
+/// shortened with a stable hash so different names never meet.
+fn short_identifier(name: &str) -> String {
+    let full = allegro_identifier(name, usize::MAX);
+    if full.len() <= MAX_SYMBOL_NAME {
+        return full;
+    }
+    let head = full[..MAX_SYMBOL_NAME - 9]
+        .trim_end_matches(['_', '-'])
+        .to_string();
+    format!("{head}_{:08x}", fnv1a(&full))
+}
+
+/// Build the SKILL script for `footprint`.
+pub fn build_allegro_footprint(
+    footprint: &KiFootprint,
+    name: &str,
+    refdes_prefix: &str,
+) -> AllegroFootprint {
+    build_allegro_footprint_with(footprint, name, refdes_prefix, None)
+}
+
+/// The pin numbers the Allegro footprint built from `footprint` has, in pad order:
+/// what `Builder::pins_and_padstacks` gives its connect pins. Mechanical holes and
+/// unnumbered vias have none; pads that share a number are numbered `N`, `N_2`,
+/// `N_3`, ... The Capture part is checked against this list.
+pub fn footprint_pin_numbers(footprint: &KiFootprint) -> Vec<String> {
+    let mut used_numbers: HashMap<String, usize> = HashMap::new();
+    let mut scratch = Vec::new();
+    let mut numbers = Vec::new();
+    for pad in &footprint.pads {
+        let number = pad.number.trim().to_string();
+        if pad.pad_type == PadType::NpThroughHole || number.is_empty() {
+            continue;
+        }
+        let count = used_numbers.entry(number.clone()).or_insert(0);
+        *count += 1;
+        if Padstack::for_pad(pad, &mut scratch).is_none() {
+            continue;
+        }
+        numbers.push(if *count == 1 {
+            number
+        } else {
+            format!("{}_{}", number, count)
+        });
+    }
+    numbers
 }
 
 /// A STEP model to map onto the footprint.
@@ -179,10 +376,11 @@ pub struct StepModel<'a> {
     pub file: &'a str,
     /// Folder holding the file.
     pub dir: &'a std::path::Path,
-    pub transform: StepTransform,
+    pub transform: crate::cadence::step_place::StepTransform,
 }
 
-/// Build the SKILL script for `footprint`, mapping `step` as its primary 3D model.
+/// Like [`build_allegro_footprint`], and maps `step` as the footprint's primary 3D
+/// model.
 pub fn build_allegro_footprint_with(
     footprint: &KiFootprint,
     name: &str,
@@ -202,13 +400,12 @@ pub fn build_allegro_footprint_with(
     let mut script = String::new();
     let _ = writeln!(
         script,
-        ";; {name}.il - Allegro package symbol generated by SeEx (https://github.com/kurveno/seex)\n\
+        ";; {name}.il - Allegro package symbol generated by SeEx (https://github.com/ref42/seex)\n\
          ;;\n\
-         ;; The library script in this folder builds every footprint at once. To build\n\
-         ;; only this one:\n\
          ;; 1. Allegro PCB Editor: File > New, Drawing Type \"Package symbol\", name \"{name}\".\n\
          ;; 2. Command window:   skill load(\"<this folder>/{name}.il\")\n\
-         ;; 3. File > Save writes {name}.dra; File > Create Symbol writes {name}.psm.\n\
+         ;; 3. File > Save. Allegro writes {name}.dra; File > Create Symbol writes {name}.psm\n\
+         ;;    if your release does not create it on save.\n\
          ;; Padstacks are written as .pad files to the current working directory; keep\n\
          ;; them on your PADPATH together with the .psm on your PSMPATH.\n"
     );
@@ -218,30 +415,40 @@ pub fn build_allegro_footprint_with(
         "\nwhen( seex_begin(\"{name}\" {})",
         f(drawing_half_extent(footprint))
     );
+    // Shape symbols first: each is made in the still empty drawing.
+    for line in &builder.shape_calls {
+        let _ = writeln!(script, "  {line}");
+    }
+    if !builder.shape_calls.is_empty() {
+        let _ = writeln!(script, "  seex_shape_symbols_done()");
+    }
     for line in &builder.padstack_calls {
         let _ = writeln!(script, "  {line}");
     }
-    for line in &builder.body {
+    for line in text_rules::table_script() {
         let _ = writeln!(script, "  {line}");
     }
-    let silk_height = silk_refdes_height(place_bound, &refdes);
-    let _ = writeln!(
-        script,
-        "  seex_text_block({SILK_TEXT_BLOCK} {} {} {})",
-        f(silk_height),
-        f(silk_height),
-        f(silk_stroke(silk_height))
-    );
+    // The pin numbers are sized and centred by the text rules; each style call
+    // applies to the pin that follows it.
     let body = body.or_else(|| pad_box(&builder.drawing));
-    let (assembly_height, assembly_rotation, assembly_x, assembly_y) =
-        assembly_refdes_layout(body, &refdes);
-    let _ = writeln!(
-        script,
-        "  seex_text_block({ASSEMBLY_TEXT_BLOCK} {} {} {})",
-        f(assembly_height),
-        f(assembly_height),
-        f(assembly_height * 0.15)
-    );
+    let texts = text_rules::layout(&pad_boxes(&builder.drawing), body, &refdes);
+    let mut pin_index = 0;
+    for line in &builder.body {
+        if line.starts_with("seex_pin(") {
+            let pad = builder.drawing.pads.get(pin_index);
+            if let (Some(pad), Some(Some(text))) = (pad, texts.pins.get(pin_index)) {
+                let _ = writeln!(script, "  {}", pin_style_call(text, pad.x, pad.y));
+            }
+            pin_index += 1;
+        }
+        let _ = writeln!(script, "  {line}");
+    }
+    builder.drawing.place_bound = place_bound;
+    let silk_height = text_rules::text_block(SILK_BLOCK).height;
+    let (silk_x, silk_y) = match place_bound {
+        Some((x1, _, x2, y2)) => ((x1 + x2) / 2.0, y2 + REFDES_GAP_MM),
+        None => (0.0, 1.0),
+    };
     if let Some((x1, y1, x2, y2)) = place_bound {
         let _ = writeln!(
             script,
@@ -251,25 +458,35 @@ pub fn build_allegro_footprint_with(
             f(x2),
             f(y2)
         );
-        let label_y = y2 + REFDES_GAP_MM;
-        let _ = writeln!(
-            script,
-            "  seex_text(\"REF DES/SILKSCREEN_TOP\" \"{refdes}\" {} {} {SILK_TEXT_BLOCK} 0.0)",
-            f((x1 + x2) / 2.0),
-            f(label_y)
-        );
-    } else {
-        let _ = writeln!(
-            script,
-            "  seex_text(\"REF DES/SILKSCREEN_TOP\" \"{refdes}\" 0.0 1.0 {SILK_TEXT_BLOCK} 0.0)"
-        );
     }
+    builder.drawing.texts.push(DrawnText {
+        layer: "REF DES/SILKSCREEN_TOP".to_string(),
+        text: refdes.clone(),
+        x: silk_x,
+        y: silk_y,
+        height: silk_height,
+        rotation: 0.0,
+    });
     let _ = writeln!(
         script,
-        "  seex_text(\"REF DES/ASSEMBLY_TOP\" \"{refdes}\" {} {} {ASSEMBLY_TEXT_BLOCK} {})",
-        f(assembly_x),
-        f(assembly_y),
-        f(assembly_rotation)
+        "  seex_text(\"REF DES/SILKSCREEN_TOP\" \"{refdes}\" {} {} {SILK_BLOCK} 0.0)",
+        f(silk_x),
+        f(silk_y)
+    );
+    builder.drawing.texts.push(DrawnText {
+        layer: "REF DES/ASSEMBLY_TOP".to_string(),
+        text: refdes.clone(),
+        x: texts.assembly.x,
+        y: texts.assembly.y,
+        height: texts.assembly.height,
+        rotation: 0.0,
+    });
+    let _ = writeln!(
+        script,
+        "  seex_text(\"REF DES/ASSEMBLY_TOP\" \"{refdes}\" {} {} {} 0.0)",
+        f(texts.assembly.x),
+        f(texts.assembly.y),
+        texts.assembly.block
     );
     if let Some(step) = step {
         let [rx, ry, rz] = step.transform.rotation;
@@ -290,17 +507,23 @@ pub fn build_allegro_footprint_with(
     let _ = writeln!(script, "  seex_end(\"{name}\")\n)");
 
     AllegroFootprint {
+        name: name.to_string(),
         script,
+        padstacks: builder.padstack_names,
         warnings: builder.warnings,
+        drawing: builder.drawing,
     }
 }
 
 /// Extent of the copper, for parts without a body outline.
-fn pad_box(drawing: &Drawing) -> Option<(f64, f64, f64, f64)> {
+fn pad_box(drawing: &FootprintDrawing) -> Option<(f64, f64, f64, f64)> {
     let points: Vec<(f64, f64)> = drawing
         .pads
         .iter()
-        .flat_map(|&(x, y, half)| [(x - half, y - half), (x + half, y + half)])
+        .flat_map(|p| {
+            let (w, h) = (p.width.max(p.height) / 2.0, p.width.max(p.height) / 2.0);
+            [(p.x - w, p.y - h), (p.x + w, p.y + h)]
+        })
         .collect();
     if points.is_empty() {
         return None;
@@ -310,18 +533,18 @@ fn pad_box(drawing: &Drawing) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// Extent of the assembly-top outline, i.e. the component body.
-fn assembly_box(drawing: &Drawing) -> Option<(f64, f64, f64, f64)> {
+fn assembly_box(drawing: &FootprintDrawing) -> Option<(f64, f64, f64, f64)> {
     let points: Vec<(f64, f64)> = drawing
         .lines
         .iter()
-        .filter(|(layer, _)| layer == ASSY_TOP)
-        .flat_map(|(_, points)| points.iter().copied())
+        .filter(|(layer, _, _)| layer == ASSY_TOP)
+        .flat_map(|(_, _, points)| points.iter().copied())
         .chain(
             drawing
                 .circles
                 .iter()
                 .filter(|(layer, ..)| layer == ASSY_TOP)
-                .flat_map(|(_, (x, y), r)| [(x - r, y - r), (x + r, y + r)]),
+                .flat_map(|(_, _, (x, y), r, _)| [(x - r, y - r), (x + r, y + r)]),
         )
         .collect();
     if points.is_empty() {
@@ -347,11 +570,14 @@ fn refdes_label(prefix: &str) -> String {
 
 #[derive(Default)]
 struct Builder {
+    /// `seex_shape_symbol` calls for custom-shaped pads, one per symbol.
+    shape_calls: Vec<String>,
+    shape_names: Vec<String>,
     padstack_calls: Vec<String>,
     padstack_names: Vec<String>,
     body: Vec<String>,
     warnings: Vec<String>,
-    drawing: Drawing,
+    drawing: FootprintDrawing,
 }
 
 impl Builder {
@@ -405,18 +631,46 @@ impl Builder {
             };
             self.declare_padstack(&stack);
 
-            let rotation = if stack.custom_polygon.is_some() {
+            // A shape pad's outline is already turned; its pin sits on the copper.
+            let rotation = if stack.shape.is_some() {
                 0.0
             } else {
                 normalize_degrees(pad.rotation)
             };
+            let (x, y) = match &stack.shape {
+                Some(shape) => (x + shape.origin.0, y + shape.origin.1),
+                None => (x, y),
+            };
+            if let Some(shape) = &stack.shape {
+                self.declare_shape_symbol(&shape.copper, &shape.outline);
+                self.declare_shape_symbol(&shape.mask, &shape.mask_outline);
+            }
             let number_arg = match &pin_number {
                 Some(number) => format!("\"{}\"", skill_escape(number)),
                 None => "nil".to_string(),
             };
-            self.drawing
-                .pads
-                .push((x, y, stack.width.max(stack.height) / 2.0));
+            let (drill, plated) = match &stack.kind {
+                PadstackKind::Smd => (None, false),
+                PadstackKind::Plated { drill_x, drill_y } => (Some((*drill_x, *drill_y)), true),
+                PadstackKind::NonPlated { drill } => (Some((*drill, *drill)), false),
+            };
+            self.drawing.pads.push(DrawnPad {
+                number: pin_number.clone(),
+                padstack: stack.name.clone(),
+                figure: stack.figure,
+                x,
+                y,
+                rotation,
+                width: stack.width,
+                height: stack.height,
+                drill,
+                plated,
+                bottom: stack.bottom,
+                mask_expansion: MASK_EXPANSION_MM,
+                layers: stack.required_layers(),
+                corners: None,
+                outline: stack.shape.as_ref().map(|shape| shape.outline.clone()),
+            });
             self.body.push(format!(
                 "seex_pin(\"{}\" {} {} {} {})",
                 stack.name,
@@ -425,30 +679,6 @@ impl Builder {
                 f(y),
                 f(rotation)
             ));
-
-            if let Some(points) = &stack.custom_polygon {
-                let absolute: Vec<(f64, f64)> =
-                    points.iter().map(|(px, py)| (x + px, y + py)).collect();
-                let (copper, mask, paste) = if stack.bottom {
-                    (
-                        "ETCH/BOTTOM",
-                        "PACKAGE GEOMETRY/SOLDERMASK_BOTTOM",
-                        "PACKAGE GEOMETRY/PASTEMASK_BOTTOM",
-                    )
-                } else {
-                    (
-                        "ETCH/TOP",
-                        "PACKAGE GEOMETRY/SOLDERMASK_TOP",
-                        "PACKAGE GEOMETRY/PASTEMASK_TOP",
-                    )
-                };
-                for layer in [copper, mask, paste] {
-                    self.body.push(format!(
-                        "seex_shape(\"{layer}\" {})",
-                        points_list(&absolute)
-                    ));
-                }
-            }
         }
 
         if skipped_vias > 0 {
@@ -456,6 +686,17 @@ impl Builder {
                 "{skipped_vias} unnumbered via(s) skipped; add thermal vias to the pad in Allegro if needed"
             ));
         }
+    }
+
+    fn declare_shape_symbol(&mut self, name: &str, outline: &[(f64, f64)]) {
+        if self.shape_names.iter().any(|known| known == name) {
+            return;
+        }
+        self.shape_names.push(name.to_string());
+        self.shape_calls.push(format!(
+            "seex_shape_symbol(\"{name}\" {})",
+            points_list(outline)
+        ));
     }
 
     fn declare_padstack(&mut self, stack: &Padstack) {
@@ -517,7 +758,9 @@ impl Builder {
         if distance(a, b) < 1e-6 {
             return;
         }
-        self.drawing.lines.push((layer.to_string(), vec![a, b]));
+        self.drawing
+            .lines
+            .push((layer.to_string(), line_width(layer, line.width), vec![a, b]));
         self.body.push(format!(
             "seex_line(\"{layer}\" {} {})",
             f(line_width(layer, line.width)),
@@ -532,9 +775,13 @@ impl Builder {
         if radius < 1e-6 {
             return;
         }
-        self.drawing
-            .circles
-            .push((layer.to_string(), center, radius));
+        self.drawing.circles.push((
+            layer.to_string(),
+            line_width_mm(layer, circle.width),
+            center,
+            radius,
+            circle.fill,
+        ));
         self.body.push(format!(
             "seex_circle(\"{layer}\" {} {} {} {} {})",
             f(line_width_mm(layer, circle.width)),
@@ -553,7 +800,7 @@ impl Builder {
         let Some((center, _)) = circumcircle(start, mid, end) else {
             self.drawing
                 .lines
-                .push((layer.to_string(), vec![start, mid, end]));
+                .push((layer.to_string(), width, vec![start, mid, end]));
             self.body.push(format!(
                 "seex_line(\"{layer}\" {} {})",
                 f(width),
@@ -567,7 +814,7 @@ impl Builder {
         let fallback = arc_polyline(start, end, center, clockwise);
         self.drawing
             .lines
-            .push((layer.to_string(), fallback.clone()));
+            .push((layer.to_string(), width, fallback.clone()));
         self.body.push(format!(
             "seex_arc(\"{layer}\" {} {} {} {} {} {} {} {} {})",
             f(width),
@@ -592,8 +839,19 @@ struct Padstack {
     height: f64,
     kind: PadstackKind,
     bottom: bool,
-    /// Pad-relative outline (mm, Y up) for custom polygon pads.
-    custom_polygon: Option<Vec<(f64, f64)>>,
+    /// Custom-shaped pad made of shape symbols.
+    shape: Option<ShapePad>,
+}
+
+/// A custom polygon pad: copper and paste use one shape symbol, the solder mask
+/// a grown copy. The pin moves from the EasyEDA pad position by `origin` onto a
+/// point well inside the copper, and the outlines are relative to the pin.
+struct ShapePad {
+    copper: String,
+    mask: String,
+    outline: Vec<(f64, f64)>,
+    mask_outline: Vec<(f64, f64)>,
+    origin: (f64, f64),
 }
 
 enum PadstackKind {
@@ -633,7 +891,8 @@ impl Padstack {
             PadType::Smd | PadType::Connect => PadstackKind::Smd,
         };
 
-        let mut custom_polygon = None;
+        let mut shape = None;
+        let mut shape_name = None;
         let mut figure = match pad.shape {
             PadShape::Circle => "CIRCLE",
             PadShape::Oval => "OBLONG",
@@ -657,29 +916,51 @@ impl Padstack {
                 .polygon
                 .as_deref()
                 .map(parse_kicad_polygon)
+                .map(|points| shape_pad::clean(&points))
                 .unwrap_or_default();
-            if points.len() >= 3 {
-                let (min_x, min_y, max_x, max_y) = bounds(&points);
-                // A small round pad anchors the pin; the real outline is drawn as
-                // copper / mask / paste shapes around it.
-                let anchor = ((max_x - min_x).min(max_y - min_y) * 0.5).clamp(0.1, 1.0);
-                width = anchor;
-                height = anchor;
-                figure = "CIRCLE";
-                warnings.push(format!(
-                    "pad {} is a custom polygon: emitted as a {:.2} mm anchor pad plus copper/mask/paste shapes",
-                    pad.number, anchor
-                ));
-                custom_polygon = Some(points);
-            } else {
-                warnings.push(format!(
+            let inside = shape_pad::interior_point(&points);
+            match (&kind, inside) {
+                (PadstackKind::Smd, Some((origin, clearance))) if points.len() >= 3 => {
+                    let outline: Vec<(f64, f64)> = points
+                        .iter()
+                        .map(|(px, py)| (px - origin.0, py - origin.1))
+                        .collect();
+                    let mask_outline = shape_pad::offset(&outline, MASK_EXPANSION_MM / 2.0);
+                    let key: String = outline
+                        .iter()
+                        .map(|(px, py)| format!("{px:.3},{py:.3};"))
+                        .collect();
+                    let hash = fnv1a(&key);
+                    // The pin number is sized to the copper around the pin.
+                    width = (2.0 * clearance).max(0.1);
+                    height = width;
+                    figure = "SHAPE";
+                    shape_name = Some(format!("sx_{}p{hash:08x}", if bottom { "b" } else { "s" }));
+                    warnings.push(format!(
+                        "pad {} is a custom polygon: emitted as shape-symbol pad sx_p{hash:08x}",
+                        pad.number
+                    ));
+                    shape = Some(ShapePad {
+                        copper: format!("sx_p{hash:08x}"),
+                        mask: format!("sx_p{hash:08x}m"),
+                        outline,
+                        mask_outline,
+                        origin,
+                    });
+                }
+                (PadstackKind::Smd, _) => warnings.push(format!(
                     "pad {} is a custom polygon without usable points; using its bounding size",
                     pad.number
-                ));
+                )),
+                _ => warnings.push(format!(
+                    "pad {} is a custom polygon on a drilled pad; using its bounding size",
+                    pad.number
+                )),
             }
         }
 
-        let name = padstack_name(figure, width, height, &kind, bottom);
+        let name =
+            shape_name.unwrap_or_else(|| padstack_name(figure, width, height, &kind, bottom));
         Some(Self {
             name,
             figure,
@@ -687,7 +968,7 @@ impl Padstack {
             height,
             kind,
             bottom,
-            custom_polygon,
+            shape,
         })
     }
 
@@ -758,6 +1039,21 @@ impl Padstack {
                 } else {
                     ("TOP", "SOLDERMASK_TOP", "PASTEMASK_TOP")
                 };
+                if let Some(shape) = &self.shape {
+                    let (sw, sh) = shape_pad::symmetric_extent(&shape.outline);
+                    let (smw, smh) = shape_pad::symmetric_extent(&shape.mask_outline);
+                    // Fallback: a round pad as big as fits the copper (review needed).
+                    return format!(
+                        "seex_padstack(\"{}\" nil list({} {} {}) nil list({} {} {}))",
+                        self.name,
+                        shape_pad_call(copper, &shape.copper, sw, sh),
+                        shape_pad_call(mask, &shape.mask, smw, smh),
+                        shape_pad_call(paste, &shape.copper, sw, sh),
+                        pad_call(copper, "'CIRCLE", w, h),
+                        pad_call(mask, "'CIRCLE", mw, mh),
+                        pad_call(paste, "'CIRCLE", w, h)
+                    );
+                }
                 let pads = |fig: &str| {
                     format!(
                         "list({} {} {})",
@@ -830,6 +1126,15 @@ fn pad_call(layer: &str, figure: &str, width: f64, height: f64) -> String {
     format!("seex_pad(\"{layer}\" {figure} {} {})", f(width), f(height))
 }
 
+/// A pad whose figure is the shape symbol `symbol`, `width` x `height` mm covering it.
+fn shape_pad_call(layer: &str, symbol: &str, width: f64, height: f64) -> String {
+    format!(
+        "seex_spad(\"{layer}\" \"{symbol}\" {} {})",
+        f(width),
+        f(height)
+    )
+}
+
 fn typed_pad_call(layer: &str, kind: &str, figure: &str, width: f64, height: f64) -> String {
     format!(
         "seex_padt(\"{layer}\" '{kind} {figure} {} {})",
@@ -881,7 +1186,7 @@ fn hundredths(mm: f64) -> String {
     format!("{}", (mm * 100.0).round() as i64)
 }
 
-fn fnv1a(text: &str) -> u32 {
+pub(crate) fn fnv1a(text: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     for byte in text.bytes() {
         hash ^= u32::from(byte);
@@ -1100,7 +1405,7 @@ fn points_list(points: &[(f64, f64)]) -> String {
 }
 
 /// SKILL float literal (always with a decimal point, 4 decimals).
-fn f(value: f64) -> String {
+pub(crate) fn f(value: f64) -> String {
     let value = if value.abs() < 5e-5 { 0.0 } else { value };
     format!("{value:.4}")
 }
@@ -1111,7 +1416,7 @@ fn skill_escape(text: &str) -> String {
 
 /// Shared SKILL helpers, embedded in every footprint script so each file is
 /// self-contained. All coordinates passed to them are millimetres, Y up.
-const HELPERS: &str = r#"
+pub(crate) const HELPERS: &str = r#"
 ;; ---------------------------------------------------------------- SeEx helpers
 seex_scale = 1.0
 seex_errors = 0
@@ -1174,6 +1479,12 @@ procedure( seex_pad(layer figure w h)
 
 procedure( seex_padt(layer type figure w h)
   make_axlPadStackPad(?layer layer ?type type ?figure figure
+                      ?figureSize list(seex_u(w) seex_u(h)))
+)
+
+;; A pad drawn by the shape symbol `name` (.ssm on PADPATH; "." while building).
+procedure( seex_spad(layer name w h)
+  make_axlPadStackPad(?layer layer ?type 'REGULAR ?figure name
                       ?figureSize list(seex_u(w) seex_u(h)))
 )
 
@@ -1269,12 +1580,26 @@ procedure( seex_padstack(name drill pads fbDrill fbPads)
   )
 )
 
+;; Text block, offset (mm, from the pin to the middle of the text baseline) and
+;; rotation of the pin numbers created after this call. Neither the offset nor
+;; the rotation is turned with the pin.
+seex_pin_block = "1"
+seex_pin_dx = 0.0
+seex_pin_dy = 0.0
+seex_pin_rot = 0.0
+procedure( seex_pin_style(block dx dy rot)
+  seex_pin_block = sprintf(nil "%d" block)
+  seex_pin_dx = float(dx)
+  seex_pin_dy = float(dy)
+  seex_pin_rot = float(rot)
+)
+
 procedure( seex_pin(padstack number x y rot)
   let( (orient ptext res)
     ptext = nil
     when( number
-      orient = make_axlTextOrientation(?textBlock "1" ?justify "center" ?rotation 0.0)
-      ptext = make_axlPinText(?offset list(0.0 0.0) ?text orient)
+      orient = make_axlTextOrientation(?textBlock seex_pin_block ?justify "center" ?rotation seex_pin_rot)
+      ptext = make_axlPinText(?offset seex_xy(seex_pin_dx seex_pin_dy) ?text orient)
       ptext->number = number
     )
     res = errset(axlDBCreatePin(padstack seex_xy(x y) ptext float(rot)) t)
@@ -1335,6 +1660,46 @@ procedure( seex_shape(layer points)
 procedure( seex_place_bound(layer x1 y1 x2 y2)
   seex_shape(layer list(list(x1 y1) list(x2 y1) list(x2 y2) list(x1 y2)))
 )
+;; Shape symbols (.ssm) for custom-shaped pads. A shape symbol holds a single
+;; ETCH/TOP shape, so they are made first, while the drawing is still empty: the
+;; drawing turns into a shape symbol for each one and back into a package after.
+procedure( seex_clear_shapes()
+  axlClearSelSet()
+  axlSetFindFilter(?enabled list("noall" "shapes") ?onButtons list("noall" "shapes"))
+  axlAddSelectAll()
+  when( axlGetSelSet() errset(axlDeleteObject(axlGetSelSet()) t) )
+  axlClearSelSet()
+)
+
+procedure( seex_shape_symbol(name points)
+  let( (res ok)
+    seex_clear_shapes()
+    ok = car(errset(axlSetSymbolType("shape") t))
+    when( ok
+      res = errset(axlDBCreateShape(seex_polygon_path(points) t "ETCH/TOP") t)
+      ok = res && car(res)
+    )
+    when( ok
+      ;; Keep an editable <name>.dra next to the .ssm (without renaming this drawing).
+      errset(axlSaveDesign(?design name ?noMru t ?noConfirm t ?writeModel t) t)
+      ok = car(errset(axlCompileSymbol(?symbol name ?silent t ?silentOnOverwrite t) t))
+    )
+    unless( ok && isFile(strcat(name ".ssm"))
+      printf("SeEx: ERROR could not create shape symbol %s\n" name)
+      seex_errors = seex_errors + 1
+      ok = nil
+    )
+    ok
+  )
+)
+
+procedure( seex_shape_symbols_done()
+  seex_clear_shapes()
+  unless( car(errset(axlSetSymbolType("package") t))
+    printf("SeEx: ERROR could not turn the drawing back into a package symbol\n")
+    seex_errors = seex_errors + 1
+  )
+)
 
 procedure( seex_text(layer label x y block rot)
   let( (orient)
@@ -1364,19 +1729,42 @@ procedure( seex_text_block(block w h stroke)
   )
 )
 
+;; A symbol without a placement boundary (test pads): turn off "Auto create
+;; place bound" (Setup > Design Parameters > Design) so saving the symbol does
+;; not add one. The form only exists when Allegro has a window; batch builds
+;; run without one and start from a drawing saved with the setting off instead
+procedure( seex_no_place_bound()
+  unless( car(errset(axlShell("prmed; setwindow form.prmedit; FORM prmedit design; FORM prmedit placebound NO; FORM prmedit done; setwindow pcb") nil))
+    seex_note("could not turn off Auto create place bound; untick it under Setup > Design Parameters > Design and delete the Place_Bound_Top shape")
+  )
+  t
+)
+
+;; One row of the library text block table (mm): height, width, character
+;; space, line space and stroke ("photo") width.
+procedure( seex_text_row(block h w cs ls stroke)
+  let( (param)
+    param = car(errset(axlGetParam(sprintf(nil "paramTextBlock:%d" block)) nil))
+    if( param then
+      errset(param->height = seex_u(h) nil)
+      errset(param->width = seex_u(w) nil)
+      errset(param->charSpace = seex_u(cs) nil)
+      errset(param->lineSpace = seex_u(ls) nil)
+      errset(param->photoWidth = seex_u(stroke) nil)
+      unless( car(errset(axlSetParam(param) nil))
+        seex_note(sprintf(nil "text block %d could not be sized; import txtsize_single.prm into the drawing" block))
+      )
+    else
+      seex_note(sprintf(nil "text block %d not found; import txtsize_single.prm into the drawing" block))
+    )
+  )
+)
+
 ;; Map a STEP model (found through STEPPATH) as the symbol's primary 3D model,
-;; rotated (degrees) and then shifted (design units). The model's folder is put
-;; in front of STEPPATH for this session so the mapping finds it.
+;; rotated (degrees) and then shifted (design units).
 procedure( seex_step(file dir rx ry rz ox oy oz)
-  let( (path ok)
-    path = car(errset(axlGetVariable("steppath") nil))
-    when( listp(path)
-      path = buildString(path " ")
-    )
-    unless( stringp(path) && member(dir parseString(path " "))
-      errset(axlSetVariable("steppath" if(stringp(path) && path != ""
-                                          strcat(dir " " path) dir)) t)
-    )
+  let( (ok)
+    errset(axlSetVariable("steppath" dir) t)
     ok = car(errset(axlStepSet('primary nil file
                                list('rotation_x rx 'rotation_y ry 'rotation_z rz
                                     'offset_x ox 'offset_y oy 'offset_z oz)) t))
@@ -1390,107 +1778,80 @@ procedure( seex_step(file dir rx ry rz ox oy oz)
 procedure( seex_end(name)
   errset(axlVisibleUpdate(t) nil)
   if( seex_errors == 0 then
-    if( boundp('seex_library_build) && seex_library_build then
-      printf("SeEx: %s drawn\n" name)
-    else
-      printf("SeEx: %s done. File > Save to write %s.dra, File > Create Symbol for %s.psm.\n" name name name)
-    )
+    printf("SeEx: %s done. File > Save to write %s.dra, File > Create Symbol for %s.psm.\n" name name name)
   else
     printf("SeEx: %s finished with %d problem(s); see messages above before saving.\n" name seex_errors)
   )
   t
 )
 
-;; Save the drawing and compile the .psm; "OK" or the reason it failed.
-procedure( seex_finish(name)
-  let( (saved compiled)
+;; Batch use: save the drawing, compile the .psm and write <name>.seex_status
+;; ("OK" or "ERROR <reason>") so the caller can check the result.
+procedure( seex_finish_batch(name)
+  let( (saved compiled status port)
     saved = car(errset(axlSaveDesign(?design name ?noMru t ?noConfirm t) t))
     compiled = car(errset(axlCompileSymbol(?symbol name ?silent t ?silentOnOverwrite t) t))
-    cond(
-      ( !saved "save failed" )
-      ( !compiled "create symbol failed" )
-      ( seex_errors > 0 sprintf(nil "%d problem(s) while building" seex_errors) )
+    status = cond(
+      ( !saved "ERROR save failed" )
+      ( !compiled "ERROR create symbol failed" )
+      ( seex_errors > 0 sprintf(nil "ERROR %d problem(s) while building" seex_errors) )
       ( t "OK" )
     )
+    port = outfile(strcat(name ".seex_status"))
+    when( port
+      fprintf(port "%s\n" status)
+      foreach( note reverse(seex_notes)
+        fprintf(port "NOTE %s\n" note)
+      )
+      close(port)
+    )
+    printf("SeEx: %s -> %s\n" name status)
+    status == "OK"
   )
 )
 ;; ------------------------------------------------------------ end of helpers
 "#;
 
-/// The library script: loaded in Allegro PCB Editor, it builds every footprint
-/// script in `dir` into `.dra`, `.psm` and `.pad` files in the same folder.
-///
-/// Each footprint gets a new package symbol drawing (`axlOpenDesign` creates one
-/// for a `.dra` name that does not exist yet; an older build is replaced). The
-/// folder is the one the export wrote to; when the library has been moved, the
-/// current working directory is used instead.
-pub fn library_script(library: &str, dir: &std::path::Path, footprints: &[String]) -> String {
-    let dir = skill_string(&dir.to_string_lossy().replace('\\', "/"));
-    let names: Vec<String> = footprints
-        .iter()
-        .map(|name| format!("\"{}\"", skill_string(name)))
-        .collect();
-    let mut script = String::new();
-    let _ = writeln!(
-        script,
-        ";; {library}.il - builds the Allegro footprints of the SeEx library \"{library}\"\n\
-         ;;\n\
-         ;; In Allegro PCB Editor (with any design open), type in the command window:\n\
-         ;;     skill load(\"{dir}/{library}.il\")\n\
-         ;; Every footprint script in this folder becomes <name>.dra, <name>.psm and its\n\
-         ;; .pad padstacks here. Then add this folder to PSMPATH and PADPATH, and the\n\
-         ;; 3D model folder to STEPPATH (Setup > User Preferences > Paths > Library).\n\
-         ;; Save your open design first: Allegro opens a new drawing for each footprint.\n"
-    );
-    let _ = writeln!(
-        script,
-        "procedure( seex_build_library(dir names)
-  let( (home done failed status design)
-    unless( isDir(dir)
-      dir = getWorkingDir()
-    )
-    home = getWorkingDir()
-    changeWorkingDir(dir)
-    seex_library_build = t
-    done = 0
-    failed = nil
-    foreach( name names
-      design = strcat(dir \"/\" name \".dra\")
-      when( isFile(design)
-        deleteFile(design)
-      )
-      status = cond(
-        ( !isFile(strcat(dir \"/\" name \".il\")) \"script missing\" )
-        ( !car(errset(axlOpenDesign(?design design ?mode \"wf\") t)) \"could not open a new drawing\" )
-        ( !car(errset(load(strcat(dir \"/\" name \".il\")) t)) \"script failed\" )
-        ( t seex_finish(name) )
-      )
-      if( status == \"OK\" then
-        done = done + 1
-      else
-        failed = cons(sprintf(nil \"%s (%s)\" name status) failed)
-      )
-    )
-    seex_library_build = nil
-    changeWorkingDir(home)
-    printf(\"SeEx: built %d of %d footprints in %s\\n\" done length(names) dir)
-    foreach( entry reverse(failed)
-      printf(\"SeEx: FAILED %s\\n\" entry)
-    )
-    done
-  )
-)
-"
-    );
-    let _ = writeln!(
-        script,
-        "seex_build_library(\"{dir}\" list({}))",
-        names.join(" ")
-    );
-    script
+/// Text for a SKILL string literal.
+pub(crate) fn skill_string(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Text for a SKILL string literal.
-fn skill_string(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
+/// (number, x, y) of every pad in mm, Allegro axes (Y up).
+pub fn pad_positions_mm(footprint: &KiFootprint) -> Vec<(String, f64, f64)> {
+    footprint
+        .pads
+        .iter()
+        .filter(|pad| !pad.number.trim().is_empty())
+        .map(|pad| {
+            let (x, y) = to_mm(pad.pos_x, pad.pos_y);
+            (pad.number.trim().to_string(), x, y)
+        })
+        .collect()
+}
+
+/// Centre of the pads' bounding box (mm, Allegro axes); `None` without pads.
+pub fn pad_centre_mm(footprint: &KiFootprint) -> Option<(f64, f64)> {
+    let (x0, y0, x1, y1) = pad_extent_mm(footprint)?;
+    Some(((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+}
+
+/// (min x, min y, max x, max y) of the pad centres in mm.
+pub fn pad_extent_mm(footprint: &KiFootprint) -> Option<(f64, f64, f64, f64)> {
+    let points: Vec<(f64, f64)> = footprint
+        .pads
+        .iter()
+        .map(|pad| to_mm(pad.pos_x, pad.pos_y))
+        .collect();
+    if points.is_empty() {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (x, y) in points {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    Some((x0, y0, x1, y1))
 }

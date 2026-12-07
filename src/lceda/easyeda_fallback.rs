@@ -747,6 +747,7 @@ mod tests {
             datasheet: String::new(),
             jlc_id: String::new(),
             package: String::new(),
+            value: String::new(),
         }
     }
 }

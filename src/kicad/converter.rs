@@ -153,6 +153,61 @@ impl Converter {
         Ok((cx, cy, theta1, theta2))
     }
 
+    /// An SVG elliptical arc as three points on it: its exact start and end, and
+    /// the point halfway along it (on the ellipse itself, after the radii are
+    /// scaled up as SVG does when they cannot reach both ends). Drawing through
+    /// these keeps the arc joined to the lines that meet its ends, also for
+    /// ellipses (EasyEDA's D-sub corners) and for arcs that pass 0°.
+    pub fn svg_arc_points(
+        &self,
+        start: (f64, f64),
+        end: (f64, f64),
+        radii: (f64, f64),
+        x_axis_rotation: f64,
+        large_arc: bool,
+        sweep: bool,
+    ) -> Option<[(f64, f64); 3]> {
+        let (x1, y1) = start;
+        let (x2, y2) = end;
+        let (mut rx, mut ry) = (radii.0.abs(), radii.1.abs());
+        if (x1 - x2).hypot(y1 - y2) < 1e-10 || rx < 1e-10 || ry < 1e-10 {
+            return None;
+        }
+        let (sin_phi, cos_phi) = x_axis_rotation.to_radians().sin_cos();
+        let (dx, dy) = ((x1 - x2) / 2.0, (y1 - y2) / 2.0);
+        let x1p = cos_phi * dx + sin_phi * dy;
+        let y1p = -sin_phi * dx + cos_phi * dy;
+        let lambda = (x1p / rx).powi(2) + (y1p / ry).powi(2);
+        if lambda > 1.0 {
+            rx *= lambda.sqrt();
+            ry *= lambda.sqrt();
+        }
+        let num = (rx * ry).powi(2) - (rx * y1p).powi(2) - (ry * x1p).powi(2);
+        let den = (rx * y1p).powi(2) + (ry * x1p).powi(2);
+        let mut factor = (num / den).max(0.0).sqrt();
+        if large_arc == sweep {
+            factor = -factor;
+        }
+        let cxp = factor * rx * y1p / ry;
+        let cyp = -factor * ry * x1p / rx;
+        let cx = cos_phi * cxp - sin_phi * cyp + (x1 + x2) / 2.0;
+        let cy = sin_phi * cxp + cos_phi * cyp + (y1 + y2) / 2.0;
+        let theta1 = ((y1p - cyp) / ry).atan2((x1p - cxp) / rx);
+        let theta2 = ((-y1p - cyp) / ry).atan2((-x1p - cxp) / rx);
+        let tau = std::f64::consts::TAU;
+        let mut dtheta = (theta2 - theta1).rem_euclid(tau);
+        if !sweep && dtheta > 0.0 {
+            dtheta -= tau;
+        }
+        let t = theta1 + dtheta / 2.0;
+        let (ex, ey) = (rx * t.cos(), ry * t.sin());
+        let mid = (
+            cx + cos_phi * ex - sin_phi * ey,
+            cy + sin_phi * ex + cos_phi * ey,
+        );
+        Some([start, mid, end])
+    }
+
     /// Calculate bounding box for a set of points
     pub fn calculate_bbox(&self, points: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
         if points.is_empty() {
@@ -200,6 +255,41 @@ pub fn angle_to_ki(rotation: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn elliptical_arc_points_keep_their_ends() {
+        let conv = super::Converter::new(crate::cli::KicadVersion::V6);
+        // C141882's D-sub corner: "M 380.0269 346.6524 A 4 3 0 0 0 385.4817 349.7866".
+        let [s, m, e] = conv
+            .svg_arc_points(
+                (380.0269, 346.6524),
+                (385.4817, 349.7866),
+                (4.0, 3.0),
+                0.0,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(s, (380.0269, 346.6524));
+        assert_eq!(e, (385.4817, 349.7866));
+        // The middle lies between the ends, bulging away from the body (down-left).
+        assert!(
+            m.0 > 380.0 && m.0 < 385.5 && m.1 > 346.6 && m.1 < 349.8,
+            "{m:?}"
+        );
+        // A quarter circle through 0°: the middle is at 0°, not at 180°.
+        let [_, m, _] = conv
+            .svg_arc_points(
+                (10.0, -10.0),
+                (10.0, 10.0),
+                (200f64.sqrt(), 200f64.sqrt()),
+                0.0,
+                false,
+                true,
+            )
+            .unwrap();
+        assert!((m.0 - 14.142).abs() < 0.01 && m.1.abs() < 1e-6, "{m:?}");
+    }
+
     use super::*;
 
     #[test]

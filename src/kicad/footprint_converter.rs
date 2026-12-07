@@ -375,8 +375,17 @@ pub fn build_ki_footprint(
                                 mid_angle += std::f64::consts::PI;
                             }
 
-                            let mid_x = cx + rx * mid_angle.cos();
-                            let mid_y = cy + ry * mid_angle.sin();
+                            let (mid_x, mid_y) = converter
+                                .svg_arc_points(
+                                    (start_x, start_y),
+                                    (end_x, end_y),
+                                    (*rx, *ry),
+                                    *angle,
+                                    *large_arc,
+                                    *sweep,
+                                )
+                                .map(|[_, mid, _]| mid)
+                                .unwrap_or((cx + rx * mid_angle.cos(), cy + ry * mid_angle.sin()));
 
                             let adj_start_x = start_x - component_data.package_bbox_x;
                             let adj_start_y = start_y - component_data.package_bbox_y;
