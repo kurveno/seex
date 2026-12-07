@@ -1357,7 +1357,10 @@ fn append_path_arc_points(points: &mut Vec<RawPoint>, sweep_degrees: f64, end_x:
         return;
     }
 
-    let half_sweep = sweep_abs.to_radians() / 2.0;
+    // The half angle has to keep the sign of the sweep: the radius only needs its
+    // magnitude, but the centre is placed from the signed tangent, which is what tells a
+    // clockwise arc which side of its chord it turns on.
+    let half_sweep = sweep_degrees.to_radians() / 2.0;
     let sin_half = half_sweep.sin();
     let tan_half = half_sweep.tan();
     if sin_half.abs() <= 1e-9 || tan_half.abs() <= 1e-9 {
@@ -2270,6 +2273,54 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_clockwise_path_arc_turns_the_other_way() {
+        // C2685547's silkscreen circle is drawn as two clockwise arcs (152 degrees each).
+        // Taking the half angle from the absolute sweep put the centre on the wrong side of
+        // the chord, so the body came out as a loop with a chord across it.
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["POLY","e8",0,"",3,10,[-45,-174.998,"ARC",-152.01472,-43.842,175.29],0]"#}});
+        let library = build_pcblib_from_payload(&payload, "BUZ", None).unwrap();
+        let tracks = &library.components[0].tracks;
+
+        assert!(tracks.len() > 8);
+        // The source circle is centred on the footprint origin with a radius of 175 units;
+        // the endpoints and the sweep imply 180.5, which is the same 0.05 mm.
+        for track in tracks {
+            for point in [track.start, track.end] {
+                let x = f64::from(point.x) / 10_000.0;
+                let y = f64::from(point.y) / 10_000.0;
+                let radius = x.hypot(y);
+                assert!(
+                    (radius - 180.5).abs() < 1.0,
+                    "arc point ({x}, {y}) is {radius} from the centre"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_counter_clockwise_path_arc_keeps_its_own_side() {
+        // The same quarter circle as `minor_path_arc_bulges_away_from_its_centre`, swept the
+        // other way: it has to bulge on the other side of the chord.
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["POLY","e1",0,"",3,10,[0,0,"ARC",-90,10,10],0]"#}});
+        let library = build_pcblib_from_payload(&payload, "ARC", None).unwrap();
+        let tracks = &library.components[0].tracks;
+
+        assert!(tracks.len() > 4);
+        // The centre is (10, 0) for this sweep, so every point sits 10 units from it.
+        for track in tracks {
+            for point in [track.start, track.end] {
+                let distance =
+                    (f64::from(point.x) / 10_000.0 - 10.0).hypot(f64::from(point.y) / 10_000.0);
+                assert!(
+                    (distance - 10.0).abs() < 0.5,
+                    "quarter arc point {point:?} is {distance} from the centre"
+                );
+            }
+        }
+    }
     #[test]
     fn minor_path_arc_bulges_away_from_its_centre() {
         let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
