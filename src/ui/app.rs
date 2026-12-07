@@ -168,6 +168,16 @@ impl PathField {
         folder.trim().trim_end_matches(['/', '\\']).to_string()
     }
 
+    /// The value the field currently holds.
+    pub fn value(self, state: &MonitorState) -> String {
+        match self {
+            PathField::Symbols => state.export_cadence_olb.clone(),
+            PathField::Footprints => state.export_cadence_footprint_dir.clone(),
+            PathField::Padstacks => state.export_cadence_padstack_dir.clone(),
+            PathField::Models => state.export_cadence_model_dir.clone(),
+        }
+    }
+
     /// Writes `value` into the state this field stands for.
     pub fn store(self, state: &mut MonitorState, value: &str) {
         let value = value.trim().trim_matches('"').trim().to_string();
@@ -962,22 +972,51 @@ impl SeexUi {
         }
         self.file_dialog_running = true;
         self.file_dialog_start_time = Some(Instant::now());
+        // Open where the field already points: browsing used to start in whatever folder
+        // the system remembered, which is not the folder the user typed above it.
+        let current = self.path_for_dialog(kind);
+        let (directory, name) = start_at(&current);
         let sender = self.file_dialog_tx.clone();
         std::thread::spawn(move || {
+            let mut dialog = rfd::FileDialog::new();
+            if let Some(directory) = directory {
+                dialog = dialog.set_directory(directory);
+            }
             let path = match kind {
-                FileDialogKind::SaveCsv => rfd::FileDialog::new()
-                    .add_filter("CSV", &["csv"])
-                    .set_file_name("matched.csv")
-                    .save_file(),
+                FileDialogKind::SaveCsv => {
+                    if let Some(name) = name {
+                        dialog = dialog.set_file_name(name);
+                    }
+                    dialog.add_filter("CSV", &["csv"]).save_file()
+                }
                 FileDialogKind::PickFolder
                 | FileDialogKind::PickCadenceFolder(_)
-                | FileDialogKind::PickCadenceRoot => rfd::FileDialog::new().pick_folder(),
-                FileDialogKind::PickOlb => rfd::FileDialog::new()
-                    .add_filter("OrCAD Capture library", &["olb", "OLB"])
-                    .pick_file(),
+                | FileDialogKind::PickCadenceRoot => dialog.pick_folder(),
+                FileDialogKind::PickOlb => {
+                    if let Some(name) = name {
+                        dialog = dialog.set_file_name(name);
+                    }
+                    dialog
+                        .add_filter("OrCAD Capture library", &["olb", "OLB"])
+                        .pick_file()
+                }
             };
             let _ = sender.send(FileDialogResult { kind, path });
         });
+    }
+
+    /// The path a dialog of this kind should start from: the text of the field it edits.
+    fn path_for_dialog(&self, kind: FileDialogKind) -> String {
+        let Ok(state) = self.state.lock() else {
+            return String::new();
+        };
+        match kind {
+            FileDialogKind::SaveCsv => state.matched_save_path.clone(),
+            FileDialogKind::PickFolder => state.export_output_path.clone(),
+            FileDialogKind::PickCadenceFolder(field) => field.value(&state),
+            FileDialogKind::PickOlb => PathField::Symbols.value(&state),
+            FileDialogKind::PickCadenceRoot => state.export_cadence_root.clone(),
+        }
     }
 
     /// Applies any answer the file dialog has produced.
@@ -1650,6 +1689,59 @@ pub fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// Where a file dialog should open for `value`: the folder it names, or the folder that
+/// holds the file it names, plus the file name when there is one.
+fn start_at(value: &str) -> (Option<PathBuf>, Option<String>) {
+    let trimmed = value.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_dir() {
+        return (Some(path), None);
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string());
+    let directory = path
+        .parent()
+        .filter(|parent| parent.is_dir())
+        .map(std::path::Path::to_path_buf);
+    (directory, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::start_at;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_folder_value_opens_the_dialog_there() {
+        let dir = std::env::temp_dir();
+        let (directory, name) = start_at(&dir.to_string_lossy());
+        assert_eq!(directory, Some(dir));
+        assert_eq!(name, None);
+    }
+
+    #[test]
+    fn a_file_value_opens_its_folder_with_the_name_filled_in() {
+        let file = std::env::temp_dir().join("seex-dialog-test.csv");
+        let (directory, name) = start_at(&file.to_string_lossy());
+        assert_eq!(directory, Some(std::env::temp_dir()));
+        assert_eq!(name.as_deref(), Some("seex-dialog-test.csv"));
+    }
+
+    #[test]
+    fn an_empty_or_unknown_value_leaves_the_dialog_alone() {
+        assert_eq!(start_at(""), (None, None));
+        assert_eq!(start_at("  \"\"  "), (None, None));
+        // A folder that no longer exists cannot be opened; the dialog falls back to the
+        // system default rather than failing.
+        let missing = PathBuf::from("Z:/definitely/missing/folder");
+        let (directory, _) = start_at(&missing.to_string_lossy());
+        assert_eq!(directory, None);
+    }
+}
 /// Decodes the embedded donation code, keeping the aspect ratio the More page
 /// needs to size it.
 fn load_donation(bytes: Vec<u8>, format: ImageFormat) -> (Arc<Image>, f32) {
