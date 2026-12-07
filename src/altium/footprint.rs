@@ -434,6 +434,17 @@ pub fn build_pcblib_from_payload_with_model(
         extended_primitive_information: Vec::new(),
     };
 
+    // The pads the model has to sit on, in millimetres and EasyEDA's Y-down frame.
+    let pad_refs: Vec<crate::model_placement::PadRef> = pads
+        .iter()
+        .filter(|pad| !pad.designator.trim().is_empty())
+        .map(|pad| crate::model_placement::PadRef {
+            at: [easy_units_to_mm(pad.x), easy_units_to_mm(pad.y)],
+            size: [easy_units_to_mm(pad.width), easy_units_to_mm(pad.height)],
+            hole: (pad.hole > 0.0).then(|| easy_units_to_mm(pad.hole)),
+        })
+        .collect();
+
     let mut pad_shape_regions = Vec::new();
     let mut custom_copper_regions = Vec::new();
     let mut custom_mask_regions = Vec::new();
@@ -678,16 +689,26 @@ pub fn build_pcblib_from_payload_with_model(
         // `peek` keeps a scratch file: the library still has to embed the model after the
         // outline has been measured.
         let model_bytes = step_data.peek().ok();
-        let placement = crate::model_placement::from_easyeda(
+        let points = model_bytes
+            .as_deref()
+            .and_then(crate::model_placement::outline);
+        let choice = crate::model_placement::choose(
             [model.rotation_x, model.rotation_y, model.rotation_z],
             model.centre_mm,
             model.bottom_mm,
-            model_bytes
-                .as_deref()
-                .and_then(crate::model_placement::outline)
-                .as_deref(),
+            points.as_deref(),
+            &pad_refs,
             crate::model_placement::Frame::Altium,
         );
+        if choice.turned_by != 0.0 || choice.recentred {
+            log::info!(
+                "{component_name}: 3D model moved onto its pads (turn {:.0} degrees, recentred: {}, miss {:.2} mm)",
+                choice.turned_by,
+                choice.recentred,
+                choice.miss_mm
+            );
+        }
+        let placement = choice.placement;
         component.bodies.push(PcbComponentBody {
             layer_name: "MECHANICAL1".to_string(),
             name: "__LCEDA_BODY__".to_string(),

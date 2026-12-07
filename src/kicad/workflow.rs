@@ -403,6 +403,14 @@ async fn export_one_kicad_component(
     }
     // The model is written first: its outline decides where EasyEDA's recorded centre sits
     // inside the model, and the footprint's model block carries that placement.
+    // The model is fitted to the pads, so they have to exist first.
+    let pads = if options.targets_model_3d() {
+        crate::kicad::footprint_converter::build_ki_footprint(&component_data, "placement")
+            .map(|footprint| crate::kicad::footprint_converter::model_pads(&footprint))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut placement = None;
     let mut model = None;
     if options.targets_model_3d() {
@@ -416,6 +424,7 @@ async fn export_one_kicad_component(
                 lcsc_id,
                 model_status,
                 &mut placement,
+                &pads,
             )
             .await?,
         );

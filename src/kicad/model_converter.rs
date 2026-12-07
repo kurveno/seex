@@ -67,6 +67,7 @@ pub async fn convert_3d_model(
     lcsc_id: &str,
     model_status: &ModelStageStatus,
     placement: &mut Option<crate::model_placement::Placement>,
+    pads: &[crate::model_placement::PadRef],
 ) -> Result<ModelExportStatus> {
     let Some(model_info) = &component_data.model_3d else {
         log::warn!("No 3D model metadata available for this component");
@@ -81,11 +82,14 @@ pub async fn convert_3d_model(
         log::debug!("Skipped existing STEP model: {}", model_name);
         // The footprint still needs the placement, so read the model already on disk.
         if let Ok(bytes) = std::fs::read(&step_path) {
-            *placement = Some(crate::model_placement::from_component(
+            let choice = crate::model_placement::choose_for_component(
                 component_data,
                 &bytes,
+                pads,
                 crate::model_placement::Frame::Kicad,
-            ));
+            );
+            report(lcsc_id, &choice);
+            *placement = Some(choice.placement);
         }
         return Ok(ModelExportStatus::Skipped);
     }
@@ -99,16 +103,31 @@ pub async fn convert_3d_model(
             let step_data = args.models.clean(lcsc_id, &step_data);
             // The outline decides where the model's own origin sits inside the model, so the
             // placement has to be measured from the same bytes that are written.
-            *placement = Some(crate::model_placement::from_component(
+            let choice = crate::model_placement::choose_for_component(
                 component_data,
                 &step_data,
+                pads,
                 crate::model_placement::Frame::Kicad,
-            ));
+            );
+            report(lcsc_id, &choice);
+            *placement = Some(choice.placement);
             lib_manager.write_step_model(&model_name, &step_data)?;
             log::debug!("Wrote STEP model: {}", model_name);
             Ok(ModelExportStatus::Written)
         }
         Err(e) => Err(e),
+    }
+}
+
+/// Says what the fit against the pads changed, so a re-export can be checked.
+fn report(lcsc_id: &str, choice: &crate::model_placement::Choice) {
+    if choice.turned_by != 0.0 || choice.recentred {
+        log::info!(
+            "{lcsc_id}: 3D model moved onto its pads (turn {:.0} degrees, recentred: {}, miss {:.2} mm)",
+            choice.turned_by,
+            choice.recentred,
+            choice.miss_mm
+        );
     }
 }
 

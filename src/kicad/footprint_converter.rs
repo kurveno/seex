@@ -77,6 +77,21 @@ pub fn convert_footprint(
     Ok(())
 }
 
+/// The footprint's pads in the units the model placement works in: millimetres, EasyEDA's
+/// Y-down frame, relative to the footprint origin.
+pub fn model_pads(footprint: &kicad::KiFootprint) -> Vec<crate::model_placement::PadRef> {
+    footprint
+        .pads
+        .iter()
+        .filter(|pad| !pad.number.trim().is_empty())
+        .map(|pad| crate::model_placement::PadRef {
+            at: [pad.pos_x * 0.254, pad.pos_y * 0.254],
+            size: [pad.size_x * 0.254, pad.size_y * 0.254],
+            hole: pad.drill.as_ref().map(|drill| drill.diameter * 0.254),
+        })
+        .collect()
+}
+
 /// Convert EasyEDA footprint data into the EDA-neutral `KiFootprint` model.
 ///
 /// Coordinates stay in EasyEDA units (1 px = 10 mil) with Y pointing down, relative
