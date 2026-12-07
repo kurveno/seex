@@ -54,7 +54,7 @@ pub async fn download_step(
         .unwrap_or_else(|| item.display_name().to_string());
     let content = models.clean(&label, &content);
     // The STEP is stored in LCEDA's own frame, which does not always rest on the board plane.
-    fs::write(&out_file, crate::step_model::place_step_on_board(&content))?;
+    fs::write(&out_file, &content)?;
     Ok(out_file)
 }
 
@@ -235,12 +235,15 @@ pub(crate) async fn load_placed_step_for_pcblib(
             .unwrap_or_else(|| item.display_name().to_string());
         let bytes = models.clean(&label, &bytes);
 
+        // The model is embedded as EasyEDA authored it: the body's model record carries the
+        // placement (see `crate::model_placement`).
         let placed = scratch_step_path();
         let written = fs::File::create(&placed)
             .map(BufWriter::new)
             .ok()
             .and_then(|mut writer| {
-                crate::step_model::write_placed_step(&bytes, &mut writer)
+                writer
+                    .write_all(&bytes)
                     .ok()
                     .and_then(|_| writer.flush().ok())
             });

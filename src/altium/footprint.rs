@@ -33,11 +33,9 @@ pub fn build_pcblib_from_payload(
     component_name: &str,
     step_bytes: Option<&[u8]>,
 ) -> Result<PcbLibrary> {
-    let step_data = step_bytes.map(|bytes| {
-        // LCEDA does not always author a model with its underside on the board plane, so
-        // the embedded geometry is moved there (see `crate::step_model`).
-        ModelData::spill_copy(crate::step_model::place_step_on_board(bytes).as_ref())
-    });
+    // The model keeps the geometry EasyEDA authored; where it sits is carried by the body's
+    // model record (see `crate::model_placement`), as the Cadence export does.
+    let step_data = step_bytes.map(ModelData::spill_copy);
     build_pcblib_from_payload_with_model(payload, component_name, step_data)
 }
 
@@ -57,6 +55,8 @@ pub fn build_pcblib_from_payload_with_model(
             rotation_x: 0.0,
             rotation_y: 0.0,
             rotation_z: 0.0,
+            centre_mm: [0.0; 2],
+            bottom_mm: 0.0,
         })
     });
     let mut pads = Vec::new();
@@ -675,6 +675,19 @@ pub fn build_pcblib_from_payload_with_model(
     {
         let model_id = stable_guid(&format!("{}|{}", component_name, model.uri));
         let model_name = choose_step_model_name(component_name, &model.title);
+        // `peek` keeps a scratch file: the library still has to embed the model after the
+        // outline has been measured.
+        let model_bytes = step_data.peek().ok();
+        let placement = crate::model_placement::from_easyeda(
+            [model.rotation_x, model.rotation_y, model.rotation_z],
+            model.centre_mm,
+            model.bottom_mm,
+            model_bytes
+                .as_deref()
+                .and_then(crate::model_placement::outline)
+                .as_deref(),
+            crate::model_placement::Frame::Altium,
+        );
         component.bodies.push(PcbComponentBody {
             layer_name: "MECHANICAL1".to_string(),
             name: "__LCEDA_BODY__".to_string(),
@@ -691,14 +704,17 @@ pub fn build_pcblib_from_payload_with_model(
             body_projection: 0,
             model_id: model_id.clone(),
             model_embed: true,
-            model_2d_location: CoordPoint::new(0, 0),
+            model_2d_location: CoordPoint::new(
+                raw_from_mm(placement.offset[0]),
+                raw_from_mm(placement.offset[1]),
+            ),
             model_2d_rotation: 0.0,
-            model_3d_rot_x: 0.0,
-            model_3d_rot_y: 0.0,
+            model_3d_rot_x: placement.rotation[0],
+            model_3d_rot_y: placement.rotation[1],
             // Without this the embedded STEP lands 90 degrees off on every footprint whose
             // EasyEDA model is stored rotated (see `altium_model_rotation_z`).
-            model_3d_rot_z: altium_model_rotation_z(model.rotation_z),
-            model_3d_dz_raw: 0,
+            model_3d_rot_z: placement.rotation[2],
+            model_3d_dz_raw: raw_from_mm(placement.offset[2]),
             model_checksum: 0,
             model_name: model_name.clone(),
             model_type: 1,
@@ -716,11 +732,11 @@ pub fn build_pcblib_from_payload_with_model(
             name: model_name,
             is_embedded: true,
             model_source: "Undefined".to_string(),
-            rotation_x: 0.0,
-            rotation_y: 0.0,
+            rotation_x: placement.rotation[0],
+            rotation_y: placement.rotation[1],
             // Altium keeps the model table entry and the body's MODEL.3D.ROTZ in sync.
-            rotation_z: altium_model_rotation_z(model.rotation_z),
-            dz_raw: 0,
+            rotation_z: placement.rotation[2],
+            dz_raw: raw_from_mm(placement.offset[2]),
             checksum: 0,
             step_data,
         });
@@ -836,19 +852,31 @@ fn parse_footprint_3d_model(payload: &Value) -> Option<Model3dRaw> {
         rotation_x: 0.0,
         rotation_y: 0.0,
         rotation_z: 0.0,
+        centre_mm: [0.0; 2],
+        bottom_mm: 0.0,
     };
     let parts: Vec<&str> = transform
         .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .collect();
-    // The transform is "<size x>,<size y>,<size z>,<rot z>,<rot y>,<rot x>,<offset x>,<offset y>,...";
-    // the Z rotation is the one EasyEDA applies when it draws the model on the footprint (it matches
-    // the footprint's `c_rotation`), so it has to become the 3D body's rotation.
+    // The transform is
+    // "<size x>,<size y>,<size z>,<rot z>,<rot y>,<rot x>,<offset x>,<offset y>,<z>", in mils
+    // except for the angles. The offsets are where EasyEDA puts the model's centre on the
+    // footprint (its Y points up) and `z` is the height of the model's underside, which is the
+    // same record the Cadence export places models with.
     if parts.len() >= 6 {
         result.rotation_z = parts[3].parse().unwrap_or(0.0);
         result.rotation_y = parts[4].parse().unwrap_or(0.0);
         result.rotation_x = parts[5].parse().unwrap_or(0.0);
+    }
+    if parts.len() >= 9 {
+        let mil = 0.0254;
+        let x: f64 = parts[6].parse().unwrap_or(0.0);
+        let y: f64 = parts[7].parse().unwrap_or(0.0);
+        let z: f64 = parts[8].parse().unwrap_or(0.0);
+        result.centre_mm = [x * mil, -y * mil];
+        result.bottom_mm = z * mil;
     }
     Some(result)
 }
@@ -1524,6 +1552,10 @@ struct Model3dRaw {
     rotation_x: f64,
     rotation_y: f64,
     rotation_z: f64,
+    /// Where EasyEDA puts the model's centre on the footprint (mm, its Y points up).
+    centre_mm: [f64; 2],
+    /// Height of the model's underside above the board (mm).
+    bottom_mm: f64,
 }
 #[derive(Debug, Clone, Copy)]
 struct Extents {
@@ -2126,9 +2158,10 @@ mod tests {
     }
 
     #[test]
-    fn embeds_the_step_model_resting_on_the_board_plane() {
+    fn keeps_the_authored_model_and_carries_its_placement_on_the_body() {
         // A model centred on Z, like C2904739 (SOP-16) and C9864 (ESOP-8), whose geometry sinks
-        // about 0.8 mm into the board when it is embedded untouched.
+        // about 0.8 mm into the board. The geometry stays as authored and the body's model offset
+        // lifts it, the way the Cadence export places models.
         let mut step = String::from(
             "ISO-10303-21;\nDATA;\n#900 = CARTESIAN_POINT ( 'NONE',  ( 0.0, 0.0, 1.2 ) ) ;\n",
         );
@@ -2146,9 +2179,18 @@ mod tests {
         let embedded = library.models[0].step_data.read().unwrap().into_owned();
         let embedded = String::from_utf8(embedded).unwrap();
 
-        assert!(!embedded.contains("-0.83"));
-        assert!(embedded.contains("0.000000000"));
-        assert!(embedded.contains("2.030000000"));
+        assert!(
+            embedded.contains("-0.83"),
+            "the model keeps its own geometry"
+        );
+        let body = &library.components[0].bodies[0];
+        assert_eq!(
+            body.model_3d_dz_raw,
+            crate::altium::footprint::raw_from_mm(0.83)
+        );
+        assert_eq!(body.model_2d_location.x, 0);
+        assert_eq!(body.model_2d_location.y, 0);
+        assert_eq!(library.models[0].dz_raw, body.model_3d_dz_raw);
     }
 
     #[test]

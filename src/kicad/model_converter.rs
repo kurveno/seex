@@ -66,6 +66,7 @@ pub async fn convert_3d_model(
     lib_manager: &LibraryManager,
     lcsc_id: &str,
     model_status: &ModelStageStatus,
+    placement: &mut Option<crate::model_placement::Placement>,
 ) -> Result<ModelExportStatus> {
     let Some(model_info) = &component_data.model_3d else {
         log::warn!("No 3D model metadata available for this component");
@@ -78,6 +79,14 @@ pub async fn convert_3d_model(
 
     if !need_step {
         log::debug!("Skipped existing STEP model: {}", model_name);
+        // The footprint still needs the placement, so read the model already on disk.
+        if let Ok(bytes) = std::fs::read(&step_path) {
+            *placement = Some(crate::model_placement::from_component(
+                component_data,
+                &bytes,
+                crate::model_placement::Frame::Kicad,
+            ));
+        }
         return Ok(ModelExportStatus::Skipped);
     }
 
@@ -88,6 +97,13 @@ pub async fn convert_3d_model(
     match result {
         Ok(step_data) => {
             let step_data = args.models.clean(lcsc_id, &step_data);
+            // The outline decides where the model's own origin sits inside the model, so the
+            // placement has to be measured from the same bytes that are written.
+            *placement = Some(crate::model_placement::from_component(
+                component_data,
+                &step_data,
+                crate::model_placement::Frame::Kicad,
+            ));
             lib_manager.write_step_model(&model_name, &step_data)?;
             log::debug!("Wrote STEP model: {}", model_name);
             Ok(ModelExportStatus::Written)

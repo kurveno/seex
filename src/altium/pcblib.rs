@@ -193,6 +193,18 @@ impl ModelData {
         }
     }
 
+    /// The bytes, without retiring a scratch file.
+    ///
+    /// [`ModelData::read`] hands a scratch file over once; a caller that has to look at the
+    /// geometry and still embed the model afterwards (the model placement measures the outline)
+    /// needs it to survive.
+    pub(crate) fn peek(&self) -> Result<Cow<'_, [u8]>> {
+        match self {
+            ModelData::Bytes(bytes) => Ok(Cow::Borrowed(bytes)),
+            ModelData::Scratch(path) => Ok(Cow::Owned(fs::read(path)?)),
+        }
+    }
+
     /// Copies the model into `writer` a chunk at a time.
     ///
     /// A merge has one model per parallel part in flight, and it writes each part's

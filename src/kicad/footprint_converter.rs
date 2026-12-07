@@ -14,6 +14,7 @@ pub fn convert_footprint(
     component_data: &ComponentData,
     lib_manager: &LibraryManager,
     lcsc_id: &str,
+    placement: Option<crate::model_placement::Placement>,
 ) -> Result<()> {
     // Use LCSC ID as unique identifier to prevent name collisions
     let footprint_name = format!("{}_{}", sanitize_name(&component_data.title), lcsc_id);
@@ -34,17 +35,28 @@ pub fn convert_footprint(
             model_lib_name, model_dir_name, model_name
         );
 
-        ki_footprint.model_3d = Some(kicad::Ki3dModel {
-            path: model_path,
-            // The model's own coordinates already place it: its rotation is the only thing the
-            // exported footprint adds, and the STEP itself is lifted onto the board plane when it
-            // is written (see `crate::step_model`).
-            offset: (0.0, 0.0, 0.0),
-            scale: (1.0, 1.0, 1.0),
-            rotate: (
+        // EasyEDA records where the model sits on the footprint; the STEP keeps its own
+        // geometry and the model block carries the placement, as the Cadence export does.
+        let placement = placement.unwrap_or(crate::model_placement::Placement {
+            rotation: [
                 0.0,
                 0.0,
                 crate::util::model_rotation_z(model_info.rotation_z),
+            ],
+            offset: [0.0; 3],
+        });
+        ki_footprint.model_3d = Some(kicad::Ki3dModel {
+            path: model_path,
+            offset: (
+                placement.offset[0],
+                placement.offset[1],
+                placement.offset[2],
+            ),
+            scale: (1.0, 1.0, 1.0),
+            rotate: (
+                placement.rotation[0],
+                placement.rotation[1],
+                placement.rotation[2],
             ),
         });
     }

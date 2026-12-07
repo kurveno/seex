@@ -401,11 +401,9 @@ async fn export_one_kicad_component(
         convert_symbol(options, &component_data, manager, lcsc_id)?;
         timings.symbol = started.elapsed();
     }
-    if options.targets_footprint() {
-        let started = Instant::now();
-        convert_footprint(options, &component_data, manager, lcsc_id)?;
-        timings.footprint = started.elapsed();
-    }
+    // The model is written first: its outline decides where EasyEDA's recorded centre sits
+    // inside the model, and the footprint's model block carries that placement.
+    let mut placement = None;
     let mut model = None;
     if options.targets_model_3d() {
         let started = Instant::now();
@@ -417,10 +415,16 @@ async fn export_one_kicad_component(
                 manager,
                 lcsc_id,
                 model_status,
+                &mut placement,
             )
             .await?,
         );
         timings.model_3d = started.elapsed();
+    }
+    if options.targets_footprint() {
+        let started = Instant::now();
+        convert_footprint(options, &component_data, manager, lcsc_id, placement)?;
+        timings.footprint = started.elapsed();
     }
 
     Ok(KicadExportedComponent {

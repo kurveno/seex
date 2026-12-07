@@ -20,6 +20,7 @@ mod lceda;
 mod lcsc;
 mod library_tools;
 mod metadata;
+mod model_placement;
 mod monitor;
 mod progress;
 mod step_logo;
