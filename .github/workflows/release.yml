@@ -45,7 +45,10 @@ jobs:
             asset_suffix: linux-aarch64
             binary: seex
             archive: tar.gz
-          - os: macos-26
+          # GitHub's Apple silicon runners are often not handed out at all
+          # ("capacity constraints"), which used to block the whole release. The
+          # Intel image cross-compiles the arm64 package instead.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             asset_suffix: macos-aarch64
             binary: seex
@@ -79,7 +82,8 @@ jobs:
         run: choco install innosetup -y --no-progress
 
       - name: Test
-        run: cargo test --locked --target ${{ matrix.target }}
+        # The host build, not `--target`: a cross-compiled binary cannot run here.
+        run: cargo test --locked
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }} --bin seex
