@@ -152,7 +152,7 @@ impl SeexUi {
                             locale::t("Browse", "浏览"),
                             true,
                             cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.start_file_dialog(FileDialogKind::SaveCsv);
+                                this.start_file_dialog(FileDialogKind::SaveCsv, cx);
                                 cx.notify();
                             }),
                         )),

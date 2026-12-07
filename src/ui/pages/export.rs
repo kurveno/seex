@@ -507,7 +507,7 @@ impl SeexUi {
                             locale::t("Choose Cadence folder", "选择 Cadence 目录"),
                             true,
                             cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.start_file_dialog(FileDialogKind::PickCadenceRoot);
+                                this.start_file_dialog(FileDialogKind::PickCadenceRoot, cx);
                                 cx.notify();
                             }),
                         )),
@@ -578,7 +578,7 @@ impl SeexUi {
                 locale::t("Browse", "浏览"),
                 true,
                 cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                    this.start_file_dialog(dialog);
+                    this.start_file_dialog(dialog, cx);
                     cx.notify();
                 }),
             ));
@@ -705,7 +705,7 @@ impl SeexUi {
                         locale::t("Browse", "浏览"),
                         true,
                         cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            this.start_file_dialog(FileDialogKind::PickCadenceRoot);
+                            this.start_file_dialog(FileDialogKind::PickCadenceRoot, cx);
                             cx.notify();
                         }),
                     )),
@@ -1114,7 +1114,7 @@ impl SeexUi {
                             locale::t("Browse", "浏览"),
                             true,
                             cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.start_file_dialog(FileDialogKind::PickFolder);
+                                this.start_file_dialog(FileDialogKind::PickFolder, cx);
                                 cx.notify();
                             }),
                         )),
