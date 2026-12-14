@@ -6,6 +6,7 @@ pub mod layers;
 pub mod library;
 pub mod model_converter;
 pub mod options;
+pub mod register;
 pub mod step_sanitizer;
 pub mod symbol;
 pub mod symbol_converter;

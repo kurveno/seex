@@ -118,7 +118,20 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                 ))
                 .await
                 .map_err(|e| e.to_string())?;
-                Ok(format_kicad_summary(&req, &summary, started_at.elapsed()))
+                let mut message = format_kicad_summary(&req, &summary, started_at.elapsed());
+                // KiCad only sees the library once its tables and variable name the
+                // folder; do that here so nobody has to edit KiCad's settings by hand.
+                if summary.success > 0 || summary.skipped > 0 {
+                    if let Some(note) = crate::kicad::register::register_library(
+                        &resolve_library_name(&req),
+                        &summary.output,
+                    ) {
+                        log::info!("{note}");
+                        message.push('\n');
+                        message.push_str(&note);
+                    }
+                }
+                Ok(message)
             })
         })();
 
