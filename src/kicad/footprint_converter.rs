@@ -79,17 +79,57 @@ pub fn convert_footprint(
 
 /// The footprint's pads in the units the model placement works in: millimetres, EasyEDA's
 /// Y-down frame, relative to the footprint origin.
+///
+/// A polygon pad is written to the footprint as a custom pad with a near-zero nominal
+/// size and its copper contour in the primitives, so its real extent comes from that
+/// contour: leaving it at 0.01 px made the pad a point for the model fit, which is how
+/// the SOT-89 (C41375123) got turned away from its recorded pose.
 pub fn model_pads(footprint: &kicad::KiFootprint) -> Vec<crate::model_placement::PadRef> {
     footprint
         .pads
         .iter()
         .filter(|pad| !pad.number.trim().is_empty())
-        .map(|pad| crate::model_placement::PadRef {
-            at: [pad.pos_x * 0.254, pad.pos_y * 0.254],
-            size: [pad.size_x * 0.254, pad.size_y * 0.254],
-            hole: pad.drill.as_ref().map(|drill| drill.diameter * 0.254),
+        .map(|pad| {
+            let mut at = [pad.pos_x * 0.254, pad.pos_y * 0.254];
+            let mut size = [pad.size_x * 0.254, pad.size_y * 0.254];
+            if let Some((min, max)) = pad.polygon.as_deref().and_then(polygon_extent) {
+                // The contour is in millimetres, relative to the pad's position.
+                at = [
+                    at[0] + (min[0] + max[0]) / 2.0,
+                    at[1] + (min[1] + max[1]) / 2.0,
+                ];
+                size = [max[0] - min[0], max[1] - min[1]];
+            }
+            crate::model_placement::PadRef {
+                at,
+                size,
+                hole: pad.drill.as_ref().map(|drill| drill.diameter * 0.254),
+            }
         })
         .collect()
+}
+
+/// Bounding box of the `(xy X Y)` points in a polygon pad's primitive text.
+fn polygon_extent(text: &str) -> Option<([f64; 2], [f64; 2])> {
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    let mut any = false;
+    let mut rest = text;
+    while let Some(index) = rest.find("(xy ") {
+        rest = &rest[index + 4..];
+        let end = rest.find(')')?;
+        let mut values = rest[..end]
+            .split_whitespace()
+            .filter_map(|value| value.parse::<f64>().ok());
+        let (Some(x), Some(y)) = (values.next(), values.next()) else {
+            continue;
+        };
+        min = [min[0].min(x), min[1].min(y)];
+        max = [max[0].max(x), max[1].max(y)];
+        any = true;
+        rest = &rest[end..];
+    }
+    any.then_some((min, max))
 }
 
 /// Convert EasyEDA footprint data into the EDA-neutral `KiFootprint` model.

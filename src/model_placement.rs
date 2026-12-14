@@ -38,9 +38,20 @@ pub fn outline(data: &[u8]) -> Option<Vec<[f64; 3]>> {
 
 /// The transform for a target, from EasyEDA's placement record.
 ///
-/// `centre` is the model's centre relative to the footprint origin in millimetres, Y
-/// down as EasyEDA writes its canvas; `bottom` is the height of the model's underside
-/// above the board. The rotation is EasyEDA's `c_rotation`.
+/// `centre` is the model's centre relative to the footprint origin in millimetres, in
+/// the footprint frame the target writes — the PcbLib frame for Altium, the
+/// `.kicad_mod` frame for KiCad. Those two frames are Y mirrors of each other (the
+/// pro footprint lceda.cn serves is the mirror of the standard one easyeda.com
+/// serves), so the same record reaches this function with y negated for KiCad.
+/// `bottom` is the height of the model's lowest point relative to the board's top
+/// face. It is negative for through-hole parts, whose pins are authored reaching
+/// below the board: the record says how deep, and the body is left sitting on the
+/// board rather than lifted by the pin length.
+/// EasyEDA's placement record: rotation about x, y and z in degrees, the footprint-frame
+/// centre of the model's outline in millimetres (Y down), and the height of its underside
+/// above the board.
+pub type Record = ([f64; 3], [f64; 2], f64);
+
 pub fn from_easyeda(
     rotation: [f64; 3],
     centre: [f64; 2],
@@ -48,15 +59,35 @@ pub fn from_easyeda(
     points: Option<&[[f64; 3]]>,
     frame: Frame,
 ) -> Placement {
-    // The angle the tool applies, so the outline below is measured in the pose the
-    // viewer will show.
-    let rz = match frame {
-        Frame::Kicad => -rotation[2],
-        Frame::Altium => rotation[2],
-    };
-    let rotation = [rotation[0], rotation[1], rz];
-    let bounds = points.and_then(|points| bounds_after_rotation(points, rotation));
-    let mut offset = match bounds {
+    match frame {
+        Frame::Kicad => from_easyeda_kicad(rotation, centre, bottom, points),
+        Frame::Altium => from_easyeda_altium(rotation, centre, bottom, points),
+    }
+}
+
+/// KiCad transforms a model in its own Y-up frame: it flips the STEP's Y axis against the
+/// footprint's (Y down), and the `(offset)` written to the file is in that flipped frame
+/// too. So the outline is measured in the footprint frame after the flip, the offset comes
+/// out in the footprint frame, and only the offset handed to the file is flipped back.
+/// Altium's 3D frame needs no flip: the STEP's own axes are the PcbLib's, so the Altium
+/// branch places the outline as authored, and it is the mirror of this one.
+fn from_easyeda_kicad(
+    rotation: [f64; 3],
+    centre: [f64; 2],
+    bottom: f64,
+    points: Option<&[[f64; 3]]>,
+) -> Placement {
+    let file_rotation = [rotation[0], rotation[1], -rotation[2]];
+    let footprint: Option<Vec<[f64; 3]>> = points.map(|points| {
+        points
+            .iter()
+            .map(|point| [point[0], -point[1], point[2]])
+            .collect()
+    });
+    let bounds = footprint
+        .as_deref()
+        .and_then(|points| bounds_after_rotation(points, file_rotation));
+    let offset = match bounds {
         Some((min, max)) => [
             centre[0] - (min[0] + max[0]) / 2.0,
             centre[1] - (min[1] + max[1]) / 2.0,
@@ -64,15 +95,28 @@ pub fn from_easyeda(
         ],
         None => [centre[0], centre[1], bottom],
     };
-    // EasyEDA's height sinks some models into the board (its own record for a TO-92 is five
-    // millimetres below it). A body cannot be inside the board, so a model that would hang
-    // below it is set down on the surface instead — the same correction the Cadence export
-    // applies before it hands a model to Allegro.
-    if let Some((min, _)) = bounds
-        && min[2] + offset[2] < 0.0
-    {
-        offset[2] = -min[2];
+    Placement {
+        rotation: file_rotation,
+        offset: [offset[0], -offset[1], offset[2]].map(round4),
     }
+}
+
+fn from_easyeda_altium(
+    rotation: [f64; 3],
+    centre: [f64; 2],
+    bottom: f64,
+    points: Option<&[[f64; 3]]>,
+) -> Placement {
+    let rotation = [rotation[0], rotation[1], rotation[2]];
+    let bounds = points.and_then(|points| bounds_after_rotation(points, rotation));
+    let offset = match bounds {
+        Some((min, max)) => [
+            centre[0] - (min[0] + max[0]) / 2.0,
+            centre[1] - (min[1] + max[1]) / 2.0,
+            bottom - min[2],
+        ],
+        None => [centre[0], centre[1], bottom],
+    };
     Placement {
         rotation,
         offset: offset.map(round4),
@@ -139,7 +183,7 @@ pub fn choose(
         };
     }
 
-    let recorded_miss = contact_score(points, &recorded, pads);
+    let recorded_miss = contact_score(points, &recorded, pads, frame);
     let mut best = Choice {
         placement: recorded,
         turned_by: 0.0,
@@ -153,7 +197,7 @@ pub fn choose(
             rotation[2] + quarter as f64 * 90.0,
         ];
         let placement = from_easyeda(turned, centre, bottom, Some(points), frame);
-        let miss = contact_score(points, &placement, pads);
+        let miss = contact_score(points, &placement, pads, frame);
         if miss + FIT_MARGIN_MM < best.miss_mm {
             best = Choice {
                 placement,
@@ -178,7 +222,7 @@ pub fn choose(
                 rotation[2] + quarter as f64 * 90.0,
             ];
             let placement = from_easyeda(turned, pads_centre, bottom, Some(points), frame);
-            let miss = contact_score(points, &placement, pads);
+            let miss = contact_score(points, &placement, pads, frame);
             if miss + FIT_MARGIN_MM < best.miss_mm {
                 best = Choice {
                     placement,
@@ -198,22 +242,43 @@ pub fn choose(
     }
 }
 
-/// How far the model's contacts miss the pads, in millimetres (mean over the pads, and
-/// zero while a contact touches the pad it belongs to).
-pub fn contact_score(points: &[[f64; 3]], placement: &Placement, pads: &[PadRef]) -> f64 {
-    if points.is_empty() || pads.is_empty() {
-        return 0.0;
-    }
-    let placed: Vec<[f64; 3]> = points
-        .iter()
-        .map(|point| {
-            let turned = crate::cadence::step_place::rotate(*point, placement.rotation);
+/// Where a model point ends up in the footprint frame, the way the target tool places it.
+fn placed_point(point: [f64; 3], placement: &Placement, frame: Frame) -> [f64; 3] {
+    match frame {
+        Frame::Altium => {
+            let turned = crate::cadence::step_place::rotate(point, placement.rotation);
             [
                 turned[0] + placement.offset[0],
                 turned[1] + placement.offset[1],
                 turned[2] + placement.offset[2],
             ]
-        })
+        }
+        Frame::Kicad => {
+            let flipped = [point[0], -point[1], point[2]];
+            let turned = crate::cadence::step_place::rotate(flipped, placement.rotation);
+            [
+                turned[0] + placement.offset[0],
+                turned[1] - placement.offset[1],
+                turned[2] + placement.offset[2],
+            ]
+        }
+    }
+}
+
+/// How far the model's contacts miss the pads, in millimetres (mean over the pads, and
+/// zero while a contact touches the pad it belongs to).
+pub fn contact_score(
+    points: &[[f64; 3]],
+    placement: &Placement,
+    pads: &[PadRef],
+    frame: Frame,
+) -> f64 {
+    if points.is_empty() || pads.is_empty() {
+        return 0.0;
+    }
+    let placed: Vec<[f64; 3]> = points
+        .iter()
+        .map(|point| placed_point(*point, placement, frame))
         .collect();
     let lowest = placed
         .iter()
@@ -245,16 +310,47 @@ pub fn contact_score(points: &[[f64; 3]], placement: &Placement, pads: &[PadRef]
 }
 
 /// [`choose`] for a `ComponentData` payload, which carries the record as
-/// `model_3d.placement`.
+/// `model_3d.placement`. `record` overrides that standard-footprint record when a
+/// better one is at hand — the pro footprint's `model_3d.transform`, which is what
+/// EasyEDA's own canvas and the Altium export use, and which the standard
+/// footprint's `outline3D` node does not always match (C110775, C428472, C393939).
 pub fn choose_for_component(
     component: &crate::easyeda::ComponentData,
     data: &[u8],
     pads: &[PadRef],
     frame: Frame,
+    record: Option<Record>,
 ) -> Choice {
     let points = outline(data);
-    let (rotation, centre, bottom) = record(component);
+    let (rotation, centre, bottom) = record.unwrap_or_else(|| self::record(component));
     choose(rotation, centre, bottom, points.as_deref(), pads, frame)
+}
+
+/// The pro footprint's placement record, the string EasyEDA carries as
+/// `3D Model Transform` (search result attributes) and as `model_3d.transform` in
+/// the footprint document: `<size x>,<size y>,<size z>,<rot z>,<rot y>,<rot x>,
+/// <offset x>,<offset y>,<z>`, mils and degrees, Y up for the offsets. Returns
+/// rotation about x/y/z in degrees, the footprint-frame centre in millimetres (Y
+/// down) and the height of the underside above the board.
+pub fn record_from_transform(text: &str) -> Option<Record> {
+    let parts: Vec<&str> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() < 6 {
+        return None;
+    }
+    let number =
+        |index: usize| -> f64 { parts.get(index).and_then(|v| v.parse().ok()).unwrap_or(0.0) };
+    let rotation = [number(5), number(4), number(3)];
+    let mil = 0.0254;
+    let (centre, bottom) = if parts.len() >= 9 {
+        ([number(6) * mil, -number(7) * mil], number(8) * mil)
+    } else {
+        ([0.0, 0.0], 0.0)
+    };
+    Some((rotation.map(round4), centre.map(round4), round4(bottom)))
 }
 
 /// EasyEDA's recorded rotation, centre and height for a payload's model.
@@ -327,11 +423,18 @@ mod tests {
         let points = box_points();
         // EasyEDA says the centre is 3mm right of the footprint origin and 7mm up,
         // with the underside 1mm above the board.
-        let placement = from_easyeda([0.0; 3], [3.0, -7.0], 1.0, Some(&points), Frame::Kicad);
+        let placement = from_easyeda([0.0; 3], [3.0, -7.0], 1.0, Some(&points), Frame::Altium);
         // The box's own centre is (5, 2, 1), so it moves by (-5, -2) onto EasyEDA's
         // point, and up by the 1mm EasyEDA leaves under the model.
         assert_eq!(placement.offset, [-2.0, -9.0, 1.0]);
         assert_eq!(placement.rotation, [0.0, 0.0, 0.0]);
+
+        // KiCad places the model in its own Y-up frame: the box occupies y [-4, 0]
+        // in the footprint frame, its centre has to reach y -7 from y -2, and that
+        // 5mm move comes back negated in the file's flipped offset frame.
+        let kicad = from_easyeda([0.0; 3], [3.0, -7.0], 1.0, Some(&points), Frame::Kicad);
+        assert_eq!(kicad.offset, [-2.0, 5.0, 1.0]);
+        assert_eq!(kicad.rotation, [0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -353,10 +456,92 @@ mod tests {
         );
         assert_eq!(kicad.rotation, [0.0, 0.0, -90.0]);
         assert_eq!(altium.rotation, [0.0, 0.0, 90.0]);
-        // Same physical box, turned the other way: its bounds swap, so the two
-        // offsets differ in the axis they compensate.
-        assert_ne!(kicad.offset, altium.offset);
-        assert_eq!(kicad.offset[2], altium.offset[2]);
+        // A 90 degree turn squares the 10 x 4 box to 4 x 10; the height is untouched
+        // and the model still rests on the board.
+        assert_eq!(kicad.offset[2], 0.0);
+        assert_eq!(altium.offset[2], 0.0);
+    }
+
+    #[test]
+    fn the_kicad_and_altium_placements_are_mirrors_of_each_other() {
+        // The same part in both frames: the KiCad footprint is the Y mirror of the Altium
+        // one, so its record carries the centre with the other sign and the angle negated,
+        // and the two placements describe the same physical pose (flipped in Y).
+        let points = box_points();
+        let kicad = from_easyeda(
+            [0.0, 0.0, 90.0],
+            [1.5, -2.0],
+            0.5,
+            Some(&points),
+            Frame::Kicad,
+        );
+        let altium = from_easyeda(
+            [0.0, 0.0, 90.0],
+            [1.5, 2.0],
+            0.5,
+            Some(&points),
+            Frame::Altium,
+        );
+        assert_eq!(kicad.rotation, [0.0, 0.0, -90.0]);
+        assert_eq!(altium.rotation, [0.0, 0.0, 90.0]);
+        for corner in &points {
+            let k = placed_point(*corner, &kicad, Frame::Kicad);
+            let a = placed_point(*corner, &altium, Frame::Altium);
+            assert!((a[0] - k[0]).abs() < 1e-9, "x {a:?} vs {k:?}");
+            assert!((a[1] + k[1]).abs() < 1e-9, "y {a:?} vs {k:?}");
+            assert!((a[2] - k[2]).abs() < 1e-9, "z {a:?} vs {k:?}");
+        }
+    }
+
+    #[test]
+    fn a_transform_string_gives_rotation_centre_and_height() {
+        // C428472: the offset sits 20.28 mil up in EasyEDA's Y-up string, which is
+        // 20.28 mil up in the Y-down footprint frame, and the height is 3mm below it.
+        let record =
+            record_from_transform("562.991,290.1569,0,0,0,0,-0.001,20.28,-118.11").unwrap();
+        assert_eq!(record.0, [0.0, 0.0, 0.0]);
+        assert_eq!(record.1, [0.0, round4(-20.28 * 0.0254)]);
+        assert_eq!(record.2, -3.0);
+
+        // The string lists the angles z, y, x; the record keeps them x, y, z.
+        let record = record_from_transform("244.094,196.85,0,90,0,0,0,0,0").unwrap();
+        assert_eq!(record.0, [0.0, 0.0, 90.0]);
+        assert_eq!(record.1, [0.0, 0.0]);
+        assert_eq!(record.2, 0.0);
+
+        assert!(record_from_transform("1,2,3").is_none());
+    }
+
+    #[test]
+    fn kicad_contacts_are_scored_in_the_footprint_frame() {
+        // A flat 10 x 2 plate lying in y [0, 2] of the model file. In the footprint
+        // frame KiCad shows it in y [-2, 0], so a pad under its corner sits at y -2.
+        let mut points = Vec::new();
+        for x in [0.0, 10.0] {
+            for y in [0.0, 2.0] {
+                points.push([x, y, 0.0]);
+            }
+        }
+        let record = from_easyeda([0.0; 3], [5.0, -1.0], 0.0, Some(&points), Frame::Kicad);
+        let on_the_flipped_corner = [PadRef {
+            at: [0.0, -2.0],
+            size: [1.0, 1.0],
+            hole: None,
+        }];
+        assert_eq!(
+            contact_score(&points, &record, &on_the_flipped_corner, Frame::Kicad),
+            0.0
+        );
+        // Where the unflipped model would put that corner (y +2) the pad misses.
+        let on_the_unflipped_corner = [PadRef {
+            at: [0.0, 2.0],
+            size: [1.0, 1.0],
+            hole: None,
+        }];
+        assert!(
+            contact_score(&points, &record, &on_the_unflipped_corner, Frame::Kicad) > 1.0,
+            "the pad on the unflipped side must not read as a fit"
+        );
     }
 
     fn pads_row(along_x: bool, pitch: f64, count: usize) -> Vec<PadRef> {
@@ -453,14 +638,18 @@ mod tests {
     }
 
     #[test]
-    fn a_model_is_never_left_sunk_into_the_board() {
-        // C124482 (TO-92) records its underside five millimetres below the board, which would
-        // bury the part; it has to rest on the surface instead.
+    fn a_recorded_height_below_the_board_is_kept() {
+        // C124482 (TO-92) records its pins five millimetres below the board: the box's
+        // underside (z 0) has to end up at -5, not be lifted back onto the surface —
+        // lifting it is what left every through-hole body standing on its pin tips.
         let points = box_points();
         let placement = from_easyeda([0.0; 3], [0.0; 2], -5.0, Some(&points), Frame::Altium);
-        assert_eq!(placement.offset[2], 0.0);
+        assert_eq!(placement.offset[2], -5.0);
 
-        // A model with an honest height still keeps it.
+        let kicad = from_easyeda([0.0; 3], [0.0; 2], -5.0, Some(&points), Frame::Kicad);
+        assert_eq!(kicad.offset[2], -5.0);
+
+        // A positive height still keeps it.
         let placement = from_easyeda([0.0; 3], [0.0; 2], 1.0, Some(&points), Frame::Altium);
         assert_eq!(placement.offset[2], 1.0);
     }

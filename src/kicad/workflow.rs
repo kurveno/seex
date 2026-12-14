@@ -15,9 +15,11 @@ use crate::kicad::{
     KicadExportOptions, KicadLibraryOptions, LibraryManager, ModelExportStatus, ModelStageStatus,
     convert_3d_model, convert_footprint, convert_symbol,
 };
+use crate::lceda::LcedaClient;
 use crate::lcsc::LcscClient;
 use crate::metadata::ResolvedMetadata;
 use crate::monitor::ExportProgressCallback;
+use crate::util::nested_string;
 
 /// How long one component may take before the batch gives up on it. It covers
 /// the fetch, both conversions and the model download, so it is generous; it is
@@ -126,6 +128,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
     validate_batch_options(&options)?;
 
     let api = Arc::new(EasyedaApi::new());
+    let lceda = Arc::new(LcedaClient::new());
     let lcsc_client = options.english_metadata.then(LcscClient::new).map(Arc::new);
     let manager = Arc::new(LibraryManager::from_options(&options.library)?);
     reject_existing_library(&options, &manager)?;
@@ -179,6 +182,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
 
     for id in ids {
         let api = api.clone();
+        let lceda = lceda.clone();
         let lcsc_client = lcsc_client.clone();
         let manager = manager.clone();
         let model_status = model_status.clone();
@@ -206,6 +210,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
                 COMPONENT_TIMEOUT,
                 export_one_kicad_component(
                     &api,
+                    &lceda,
                     lcsc_client.as_deref(),
                     &manager,
                     &export_options,
@@ -379,6 +384,7 @@ fn normalize_checkpoint_id(id: &str) -> String {
 
 async fn export_one_kicad_component(
     api: &EasyedaApi,
+    lceda: &LcedaClient,
     lcsc_client: Option<&LcscClient>,
     manager: &LibraryManager,
     options: &KicadExportOptions,
@@ -415,6 +421,7 @@ async fn export_one_kicad_component(
     let mut model = None;
     if options.targets_model_3d() {
         let started = Instant::now();
+        let record = lceda_transform_record(lceda, lcsc_id).await;
         model = Some(
             convert_3d_model(
                 options,
@@ -425,6 +432,7 @@ async fn export_one_kicad_component(
                 model_status,
                 &mut placement,
                 &pads,
+                record,
             )
             .await?,
         );
@@ -442,6 +450,29 @@ async fn export_one_kicad_component(
         timings,
         model,
     })
+}
+
+/// EasyEDA's own placement record, read from the pro footprint document's
+/// `3D Model Transform` attribute — the same record the Altium export places models
+/// with. The standard footprint's `outline3D` node is what `ComponentData` carries,
+/// and it is stale for a number of parts (C110775, C428472, C393939), so it is only
+/// the fallback when the search cannot be reached.
+async fn lceda_transform_record(
+    client: &LcedaClient,
+    lcsc_id: &str,
+) -> Option<crate::model_placement::Record> {
+    let record = async {
+        let item = client.select_item(lcsc_id, 1).await.ok()?;
+        let text = nested_string(&item.raw, &["attributes", "3D Model Transform"])?;
+        crate::model_placement::record_from_transform(&text)
+    }
+    .await;
+    if record.is_none() {
+        log::debug!(
+            "{lcsc_id}: no 3D Model Transform in the search result; falling back to the footprint outline record"
+        );
+    }
+    record
 }
 
 pub(crate) async fn apply_requested_metadata(

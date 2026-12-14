@@ -68,6 +68,7 @@ pub async fn convert_3d_model(
     model_status: &ModelStageStatus,
     placement: &mut Option<crate::model_placement::Placement>,
     pads: &[crate::model_placement::PadRef],
+    record: Option<crate::model_placement::Record>,
 ) -> Result<ModelExportStatus> {
     let Some(model_info) = &component_data.model_3d else {
         log::warn!("No 3D model metadata available for this component");
@@ -87,6 +88,7 @@ pub async fn convert_3d_model(
                 &bytes,
                 pads,
                 crate::model_placement::Frame::Kicad,
+                record,
             );
             report(lcsc_id, &choice);
             *placement = Some(choice.placement);
@@ -108,6 +110,7 @@ pub async fn convert_3d_model(
                 &step_data,
                 pads,
                 crate::model_placement::Frame::Kicad,
+                record,
             );
             report(lcsc_id, &choice);
             *placement = Some(choice.placement);

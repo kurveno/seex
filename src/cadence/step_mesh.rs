@@ -880,7 +880,14 @@ fn representation_placements(step: &Step) -> HashMap<u64, Vec<Xf>> {
     let mut is_child = std::collections::HashSet::new();
     let mut same: Vec<(u64, u64)> = Vec::new();
     for entity in step.entities.values() {
-        let Some(rel) = entity.part("REPRESENTATION_RELATIONSHIP") else {
+        // A plain `SHAPE_REPRESENTATION_RELATIONSHIP` carries the same four arguments
+        // as the complex entity's `REPRESENTATION_RELATIONSHIP` part — it is the tie
+        // between a solid's own representation and the occurrence that places it, and
+        // skipping it left every body of an assembly at the origin (C20626143).
+        let Some(rel) = entity
+            .part("REPRESENTATION_RELATIONSHIP")
+            .or_else(|| entity.part("SHAPE_REPRESENTATION_RELATIONSHIP"))
+        else {
             continue;
         };
         let (Some(rep1), Some(rep2)) = (
@@ -896,12 +903,13 @@ fn representation_placements(step: &Step) -> HashMap<u64, Vec<Xf>> {
                 let args = step.args(idt);
                 let f1 = step.frame(args.get(2)?.reference()?)?;
                 let f2 = step.frame(args.get(3)?.reference()?)?;
-                Some(Xf::from_frame(&f1).inverse().then(&Xf::from_frame(&f2)))
+                Some(Xf::from_frame(&f2).inverse().then(&Xf::from_frame(&f1)))
             });
         match transform {
             Some(xf) => {
-                children.entry(rep2).or_default().push((rep1, xf));
-                is_child.insert(rep1);
+                // rep_1 is the parent assembly, rep_2 the occurrence placed inside it.
+                children.entry(rep1).or_default().push((rep2, xf));
+                is_child.insert(rep2);
             }
             None => same.push((rep1, rep2)),
         }
@@ -2224,6 +2232,49 @@ mod tests {
         assert!(
             (got - expected).abs() < 0.02 * expected,
             "{got} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn places_a_body_through_its_assembly_occurrence() {
+        // C20626143-shaped assembly: the body lives in an
+        // ADVANCED_BREP_SHAPE_REPRESENTATION tied by a plain
+        // SHAPE_REPRESENTATION_RELATIONSHIP to the component's representation (#20), which
+        // the assembly (#10) places at x = 10 through a
+        // REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION. The body has to come out at
+        // (10, 0, 0): skipping the plain tie or reading the relation the other way round
+        // left the bodies at the origin, scattered around the board.
+        let text = r#"ISO-10303-21;
+DATA;
+#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=DIRECTION('',(0.,0.,1.));
+#3=DIRECTION('',(1.,0.,0.));
+#4=CARTESIAN_POINT('',(10.,0.,0.));
+#5=AXIS2_PLACEMENT_3D('',#1,#2,#3);
+#6=AXIS2_PLACEMENT_3D('',#4,#2,#3);
+#7=ITEM_DEFINED_TRANSFORMATION('','',#6,#5);
+#10=SHAPE_REPRESENTATION('',(#5),#5);
+#20=SHAPE_REPRESENTATION('',(#5),#5);
+#30=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#5),#5);
+#40=(REPRESENTATION_RELATIONSHIP('','',#10,#20) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#7) SHAPE_REPRESENTATION_RELATIONSHIP());
+#41=SHAPE_REPRESENTATION_RELATIONSHIP('','',#20,#30);
+ENDSEC;
+END-ISO-10303-21;
+"#;
+        let step = Step::parse(text).unwrap();
+        let placements = representation_placements(&step);
+        let body = placements.get(&30).expect("body placement");
+        let mut found = false;
+        for xf in body {
+            let p = xf.apply(V3(0.0, 0.0, 0.0));
+            if (p.0 - 10.0).abs() < 1e-9 && p.1.abs() < 1e-9 && p.2.abs() < 1e-9 {
+                found = true;
+            }
+        }
+        assert!(
+            found,
+            "body placement is {body:?} origins: {:?}",
+            body.iter().map(|x| x.t).collect::<Vec<_>>()
         );
     }
 

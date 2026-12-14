@@ -884,8 +884,11 @@ fn parse_footprint_3d_model(payload: &Value) -> Option<Model3dRaw> {
     // The transform is
     // "<size x>,<size y>,<size z>,<rot z>,<rot y>,<rot x>,<offset x>,<offset y>,<z>", in mils
     // except for the angles. The offsets are where EasyEDA puts the model's centre on the
-    // footprint (its Y points up) and `z` is the height of the model's underside, which is the
-    // same record the Cadence export places models with.
+    // footprint, in the frame of the pro footprint this payload carries — the same frame the
+    // PcbLib pads are written in, which is the Y mirror of the standard footprint's
+    // (SVGNODE) frame, so the same record is `(x, -y)` on the KiCad side. `z` is the height
+    // of the model's underside (its pins for a through-hole part), which is the same record
+    // the Cadence export places models with.
     if parts.len() >= 6 {
         result.rotation_z = parts[3].parse().unwrap_or(0.0);
         result.rotation_y = parts[4].parse().unwrap_or(0.0);
@@ -896,7 +899,7 @@ fn parse_footprint_3d_model(payload: &Value) -> Option<Model3dRaw> {
         let x: f64 = parts[6].parse().unwrap_or(0.0);
         let y: f64 = parts[7].parse().unwrap_or(0.0);
         let z: f64 = parts[8].parse().unwrap_or(0.0);
-        result.centre_mm = [x * mil, -y * mil];
+        result.centre_mm = [x * mil, y * mil];
         result.bottom_mm = z * mil;
     }
     Some(result)
@@ -2051,6 +2054,35 @@ mod tests {
         // body keeps that angle (KiCad, whose frame matches EasyEDA's, gets 270 instead).
         assert_eq!(body.model_3d_rot_z, 90.0);
         assert_eq!(library.models[0].rotation_z, 90.0);
+    }
+
+    #[test]
+    fn keeps_easyedas_centre_sign_in_the_pcblib_frame() {
+        // C428472-like record: 20 mil in the transform is +0.508mm in the PcbLib frame —
+        // the frame the pads are written in — not -0.508. The old negation put every model
+        // with an offset beside its pads.
+        let step = "ISO-10303-21;\nDATA;\n#1 = CARTESIAN_POINT ( 'NONE',  ( 0.0, 0.0, 0.0 ) ) ;\nENDSEC;\nEND-ISO-10303-21;\n";
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","FOOTPRINT","1.8"]
+["PAD","e1",0,"",1,"1",0,0,0,null,["RECT",20,30,0],[],0,0,0,1]"#,
+            "model_3d": {"title":"BODY-H1.2", "uri":"modeluuid", "transform":"100,100,0,0,0,0,10,20,-100"}}});
+        let library = build_pcblib_from_payload(&payload, "TEST", Some(step.as_bytes())).unwrap();
+        let body = &library.components[0].bodies[0];
+        assert_eq!(
+            body.model_2d_location.x,
+            crate::altium::footprint::raw_from_mm(0.254)
+        );
+        assert_eq!(
+            body.model_2d_location.y,
+            crate::altium::footprint::raw_from_mm(0.508)
+        );
+        assert_eq!(
+            body.model_3d_dz_raw,
+            crate::altium::footprint::raw_from_mm(-2.54)
+        );
+        assert_eq!(
+            library.models[0].dz_raw,
+            crate::altium::footprint::raw_from_mm(-2.54)
+        );
     }
 
     #[test]
