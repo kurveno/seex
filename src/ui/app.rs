@@ -419,7 +419,7 @@ pub fn run() {
             let view = cx.new(|cx| SeexUi::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(theme::app_bg()))
         });
-        // gpui-kit 0.13 opens the window asynchronously: round its corners once it exists.
+        // gpui opens the window asynchronously: round its corners once it exists.
         cx.spawn(async move |cx| {
             let _ = &cx;
             match opened.await {
