@@ -651,4 +651,38 @@ mod tests {
             "UFQFPN-20_L3.0-W3.0-P0.50-TL"
         );
     }
+
+    #[test]
+    fn schlib_metadata_carries_the_lcsc_links() {
+        let item = SearchItem {
+            index: 0,
+            display_title: "RP2040".to_string(),
+            title: String::new(),
+            manufacturer: "Raspberry Pi".to_string(),
+            model_uuid: None,
+            raw: json!({
+                "product_code": "C2040",
+                "attributes": {
+                    "Manufacturer Part": "RP2040"
+                }
+            }),
+        };
+
+        let metadata = build_schlib_metadata(&item, &json!({}), None, None, None);
+        let value = |name: &str| {
+            metadata
+                .parameters
+                .iter()
+                .find(|parameter| parameter.name == name)
+                .map(|parameter| parameter.value.as_str())
+        };
+
+        assert_eq!(value("Supplier 1"), Some("LCSC"));
+        assert_eq!(value("Supplier Part Number 1"), Some("C2040"));
+        assert_eq!(value("ComponentLink1Description"), Some("Datasheet"));
+        assert_eq!(
+            value("ComponentLink1URL"),
+            Some("https://www.lcsc.com/product-detail/C2040.html")
+        );
+    }
 }

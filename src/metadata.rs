@@ -177,6 +177,7 @@ fn build_lceda_parameters(
     builder.push("SEEX_PROJECT_URL", SEEX_PROJECT_URL);
     if let Some(component_id) = lcsc_id {
         builder.push("SEEX_COMPONENT_ID", component_id);
+        push_lcsc_links(&mut builder, component_id);
     }
     if let Some(footprint_name) = footprint.as_deref() {
         builder.push("Footprint", footprint_name);
@@ -206,6 +207,25 @@ fn build_project_parameters() -> Vec<MetadataParameter> {
     builder.push("SEEX_AUTHOR", SEEX_AUTHOR);
     builder.push("SEEX_PROJECT_URL", SEEX_PROJECT_URL);
     builder.parameters
+}
+
+/// The LCSC product page as parameters Altium knows how to open.
+///
+/// `Supplier n` / `Supplier Part Number n` is the pair behind the schematic's
+/// References → Supplier Links entry (issue #15); `ComponentLink1Description` /
+/// `ComponentLink1URL` is the generic clickable link in the Properties panel,
+/// which needs no supplier database entry. Both carry the same URL, and because
+/// they are plain parameters they travel to the footprint on Update PCB.
+///
+/// The component link is *described* as "Datasheet" — that is the label Altium
+/// shows under References on the symbol and the footprint, and what an Altium
+/// user looks for; the URL itself is the LCSC product page.
+fn push_lcsc_links(builder: &mut ParameterBuilder, lcsc_id: &str) {
+    let url = format!("https://www.lcsc.com/product-detail/{lcsc_id}.html");
+    builder.push("Supplier 1", "LCSC");
+    builder.push("Supplier Part Number 1", lcsc_id);
+    builder.push("ComponentLink1Description", "Datasheet");
+    builder.push("ComponentLink1URL", &url);
 }
 
 fn push_lcsc_product_parameters(builder: &mut ParameterBuilder, product: &LcscProduct) {
@@ -396,6 +416,19 @@ mod tests {
         assert_eq!(
             parameter_value(&metadata, "SEEX_COMPONENT_ID"),
             Some("C2040")
+        );
+        assert_eq!(parameter_value(&metadata, "Supplier 1"), Some("LCSC"));
+        assert_eq!(
+            parameter_value(&metadata, "Supplier Part Number 1"),
+            Some("C2040")
+        );
+        assert_eq!(
+            parameter_value(&metadata, "ComponentLink1Description"),
+            Some("Datasheet")
+        );
+        assert_eq!(
+            parameter_value(&metadata, "ComponentLink1URL"),
+            Some("https://www.lcsc.com/product-detail/C2040.html")
         );
         assert_eq!(parameter_value(&metadata, "Voltage"), Some("3.3V"));
     }
