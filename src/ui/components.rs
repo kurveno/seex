@@ -12,9 +12,10 @@ use gpui::*;
 use gpui_base::{ColorSwatch, Selectable};
 use gpui_component::Colorize as _;
 use gpui_component::color_picker::ColorPickerState;
-use gpui_component::input::InputState;
+use gpui_component::input::{Input, InputState};
 use gpui_component::popover::Popover;
 use gpui_component::slider::{Slider, SliderState};
+use gpui_component::{Sizable, Size};
 
 use crate::ui::theme;
 
@@ -616,11 +617,26 @@ pub fn color_setting(
                 .trigger(dot)
                 .child(color_picker_panel(id, picker, color, none, cx)),
         )
-        .child(
-            div()
-                .w(px(100.0))
-                .child(gpui_component::input::Input::new(input).h(px(28.0))),
-        )
+        .child(div().w(px(100.0)).child(Input::new(input)))
+}
+
+/// A form input at the 20px text the Export and Monitor fields use.
+///
+/// `Input::h()` is gpui-component's own multi-line height setter: on a
+/// single-line input it shadows `Styled::h()`, so `.h(px(38.0))` never reaches
+/// the frame and the box stays at the size step's height. That height has to
+/// fit the line box of the text: `Medium` is 32px with 8px of padding top and
+/// bottom, 14px of content for a 20px line, so descenders and the IME
+/// pre-edit underline fall outside (worse at 2x DPI). `Large` is 44px with 10px
+/// of padding, 22px of content, which holds both.
+pub fn form_input(state: &Entity<InputState>) -> Input {
+    Input::new(state).with_size(Size::Large).text_size(px(20.0))
+}
+
+/// The default-size form input, for the fields that carry interface-size text
+/// (parallel count, font search).
+pub fn form_input_compact(state: &Entity<InputState>) -> Input {
+    Input::new(state)
 }
 
 /// The shared dot both colour settings use: a round swatch that opens the

@@ -7,7 +7,6 @@
 //! list.
 
 use gpui::*;
-use gpui_component::input::Input;
 
 use crate::ui::app::{InputSlot, SeexUi};
 use crate::ui::fonts::{self, FontSlot};
@@ -135,7 +134,11 @@ impl SeexUi {
                     .w_full()
                     .gap(px(12.0))
                     .child(components::fixed_label(locale::t("Search:", "搜索:")))
-                    .child(div().flex_1().child(Input::new(&search).h(px(30.0)))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(components::form_input_compact(&search)),
+                    ),
             );
 
         if let Some(slot) = self.font_picker {

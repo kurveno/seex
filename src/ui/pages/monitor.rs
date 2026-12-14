@@ -7,7 +7,7 @@
 //! the columns are the same two-up split.
 
 use gpui::*;
-use gpui_component::input::{Input, Textarea};
+use gpui_component::input::Textarea;
 
 use crate::ui::app::{FileDialogKind, InputSlot, ManualImportStatus, SeexUi};
 use crate::ui::{components, locale, theme};
@@ -167,11 +167,7 @@ impl SeexUi {
                             "BOM export path:",
                             "BOM 导出路径:",
                         )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(Input::new(&path_input).text_size(px(20.0)).h(px(38.0))),
-                        ),
+                        .child(div().flex_1().child(components::form_input(&path_input))),
                 )
                 .child(
                     div()
