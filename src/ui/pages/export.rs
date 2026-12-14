@@ -763,6 +763,7 @@ impl SeexUi {
                     if let Ok(mut state) = this.state.lock() {
                         state.set_export_target("altium".to_string());
                     }
+                    this.refresh_input(InputSlot::ExportPath);
                     this.close_color_pickers(cx);
                     this.mark_config_dirty();
                     cx.notify();
@@ -776,6 +777,7 @@ impl SeexUi {
                     if let Ok(mut state) = this.state.lock() {
                         state.set_export_target("kicad".to_string());
                     }
+                    this.refresh_input(InputSlot::ExportPath);
                     this.close_color_pickers(cx);
                     this.mark_config_dirty();
                     cx.notify();
@@ -789,6 +791,7 @@ impl SeexUi {
                     if let Ok(mut state) = this.state.lock() {
                         state.set_export_target("cadence".to_string());
                     }
+                    this.refresh_input(InputSlot::ExportPath);
                     this.close_color_pickers(cx);
                     this.mark_config_dirty();
                     cx.notify();

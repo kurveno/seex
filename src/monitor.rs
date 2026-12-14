@@ -58,7 +58,12 @@ pub struct MonitorState {
     last_sequence: Option<u64>,
     pub match_debug_log: Vec<String>,
     pub export_target: String,
+    /// The export directory of the active target; the other targets keep theirs in
+    /// the three fields below so switching back restores what was last used there.
     pub export_output_path: String,
+    pub export_altium_path: String,
+    pub export_kicad_path: String,
+    pub export_cadence_path: String,
     pub export_last_result: Option<String>,
     pub export_running: bool,
     pub export_progress: Option<ExportProgressState>,
@@ -103,6 +108,9 @@ impl MonitorState {
             match_debug_log: Vec::new(),
             export_target: "altium".to_string(),
             export_output_path: "export_export".to_string(),
+            export_altium_path: String::new(),
+            export_kicad_path: String::new(),
+            export_cadence_path: String::new(),
             export_last_result: None,
             export_running: false,
             export_progress: None,
@@ -346,15 +354,57 @@ impl MonitorState {
     }
 
     pub fn set_export_output_path(&mut self, path: String) {
-        self.export_output_path = normalize_path_string(&path);
+        let path = normalize_path_string(&path);
+        self.export_output_path = path.clone();
+        let target = self.export_target.clone();
+        *self.export_path_mut(&target) = path;
     }
 
+    /// Switches the export target, remembering the current directory for the target
+    /// being left and restoring the one the new target last used.
     pub fn set_export_target(&mut self, target: String) {
-        self.export_target = match target.trim().to_ascii_lowercase().as_str() {
+        let target = match target.trim().to_ascii_lowercase().as_str() {
             "kicad" => "kicad".to_string(),
             "cadence" => "cadence".to_string(),
             _ => "altium".to_string(),
         };
+        if target == self.export_target {
+            return;
+        }
+        let current = self.export_output_path.clone();
+        let previous = self.export_target.clone();
+        *self.export_path_mut(&previous) = current;
+        let remembered = self.export_output_path_for(&target);
+        self.export_target = target;
+        if !remembered.is_empty() {
+            self.export_output_path = remembered;
+        }
+    }
+
+    /// The path remembered for `target`, or the active path when it has none yet.
+    pub fn export_output_path_for(&self, target: &str) -> String {
+        let remembered = self.export_path(target);
+        if remembered.is_empty() {
+            self.export_output_path.clone()
+        } else {
+            remembered.to_string()
+        }
+    }
+
+    fn export_path(&self, target: &str) -> &str {
+        match target {
+            "kicad" => &self.export_kicad_path,
+            "cadence" => &self.export_cadence_path,
+            _ => &self.export_altium_path,
+        }
+    }
+
+    fn export_path_mut(&mut self, target: &str) -> &mut String {
+        match target {
+            "kicad" => &mut self.export_kicad_path,
+            "cadence" => &mut self.export_cadence_path,
+            _ => &mut self.export_altium_path,
+        }
     }
 
     pub fn set_export_mode(&mut self, mode: String) {
@@ -592,6 +642,27 @@ impl Drop for MonitorHandle {
 #[cfg(test)]
 mod tests {
     use super::{MatchedEntry, MonitorState, normalize_path_string};
+
+    #[test]
+    fn switching_the_target_remembers_each_targets_export_path() {
+        let mut state = MonitorState::new();
+        state.set_export_target("altium".to_string());
+        state.set_export_output_path("D:/libs/altium".to_string());
+
+        state.set_export_target("kicad".to_string());
+        assert_eq!(state.export_output_path, "D:/libs/altium");
+        state.set_export_output_path("D:/libs/kicad".to_string());
+
+        state.set_export_target("cadence".to_string());
+        state.set_export_output_path("D:/libs/cadence".to_string());
+
+        state.set_export_target("kicad".to_string());
+        assert_eq!(state.export_output_path, "D:/libs/kicad");
+        state.set_export_target("altium".to_string());
+        assert_eq!(state.export_output_path, "D:/libs/altium");
+        state.set_export_target("cadence".to_string());
+        assert_eq!(state.export_output_path, "D:/libs/cadence");
+    }
 
     #[test]
     fn normalizes_windows_path_separators() {

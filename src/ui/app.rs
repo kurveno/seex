@@ -613,6 +613,13 @@ impl SeexUi {
         entity
     }
 
+    /// Drops the cached box for `slot`, so the next frame seeds it from the state
+    /// again (used when something other than typing changed the value, e.g. the
+    /// export target switch restoring that target's export directory).
+    pub fn refresh_input(&mut self, slot: InputSlot) {
+        self.inputs.remove(&slot);
+    }
+
     /// The current contents of `slot`'s box.
     pub fn input_value(&self, slot: InputSlot, cx: &App) -> String {
         self.inputs
@@ -1543,8 +1550,15 @@ impl Render for SeexUi {
 }
 
 pub fn apply_config_to_state(config: &AppConfig, state: &mut MonitorState) {
-    state.set_export_output_path(config.export.output_path.clone());
     state.set_export_target(config.export.target.clone());
+    state.export_altium_path =
+        crate::monitor::normalize_path_string(&config.export.output_path_for("altium"));
+    state.export_kicad_path =
+        crate::monitor::normalize_path_string(&config.export.output_path_for("kicad"));
+    state.export_cadence_path =
+        crate::monitor::normalize_path_string(&config.export.output_path_for("cadence"));
+    let active = state.export_output_path_for(&config.export.target);
+    state.set_export_output_path(active);
     state.set_export_mode(config.export.mode.clone());
     state.set_export_kicad_mode(config.export.kicad_mode.clone());
     state.set_export_cadence_mode(config.export.cadence_mode.clone());
@@ -1586,6 +1600,9 @@ pub fn snapshot_config(
         export: ExportConfig {
             target: state.export_target.clone(),
             output_path: state.export_output_path.clone(),
+            altium_output_path: state.export_altium_path.clone(),
+            kicad_output_path: state.export_kicad_path.clone(),
+            cadence_output_path: state.export_cadence_path.clone(),
             mode: state.export_mode.clone(),
             kicad_mode: state.export_kicad_mode.clone(),
             cadence_mode: state.export_cadence_mode.clone(),

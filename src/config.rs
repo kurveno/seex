@@ -56,6 +56,11 @@ impl Default for MonitorConfig {
 pub struct ExportConfig {
     pub target: String,
     pub output_path: String,
+    /// The export directory each target remembers; empty falls back to `output_path`
+    /// (the settings written before the paths were kept per target).
+    pub altium_output_path: String,
+    pub kicad_output_path: String,
+    pub cadence_output_path: String,
     pub mode: String,
     pub kicad_mode: String,
     pub cadence_mode: String,
@@ -91,6 +96,9 @@ impl Default for ExportConfig {
         Self {
             target: "altium".to_string(),
             output_path: "export".to_string(),
+            altium_output_path: String::new(),
+            kicad_output_path: String::new(),
+            cadence_output_path: String::new(),
             mode: "full".to_string(),
             kicad_mode: "full".to_string(),
             cadence_mode: "full".to_string(),
@@ -163,6 +171,23 @@ impl AppConfig {
     }
 }
 
+impl ExportConfig {
+    /// The export directory remembered for `target`, falling back to the shared
+    /// `output_path` when that target has none yet.
+    pub fn output_path_for(&self, target: &str) -> String {
+        let remembered = match target.trim().to_ascii_lowercase().as_str() {
+            "kicad" => &self.kicad_output_path,
+            "cadence" => &self.cadence_output_path,
+            _ => &self.altium_output_path,
+        };
+        if remembered.trim().is_empty() {
+            self.output_path.clone()
+        } else {
+            remembered.clone()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +226,29 @@ mod tests {
             AppConfig::default().ui_language
         );
         fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_target_keeps_its_own_export_path() {
+        let mut export = ExportConfig::default();
+        // Settings written before per-target paths: every target shares `output_path`.
+        export.output_path = "D:/libs/shared".to_string();
+        assert_eq!(export.output_path_for("altium"), "D:/libs/shared");
+        assert_eq!(export.output_path_for("kicad"), "D:/libs/shared");
+        assert_eq!(export.output_path_for("cadence"), "D:/libs/shared");
+
+        export.kicad_output_path = "D:/libs/kicad".to_string();
+        assert_eq!(export.output_path_for("kicad"), "D:/libs/kicad");
+        assert_eq!(export.output_path_for("altium"), "D:/libs/shared");
+
+        let json = serde_json::to_string(&export).unwrap();
+        let restored: ExportConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.kicad_output_path, "D:/libs/kicad");
+
+        // An old settings file without the per-target fields still loads.
+        let legacy: ExportConfig =
+            serde_json::from_str(r#"{"target":"kicad","output_path":"D:/old"}"#).unwrap();
+        assert_eq!(legacy.altium_output_path, "");
+        assert_eq!(legacy.output_path_for("cadence"), "D:/old");
     }
 }
