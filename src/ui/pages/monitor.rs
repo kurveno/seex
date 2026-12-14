@@ -6,8 +6,8 @@
 //! `list_height(ui, 0.24, 3, 54.0)` used to compute against a 900px window, and
 //! the columns are the same two-up split.
 
-use gpui_kit::component::input::{Input, Textarea};
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::input::{Input, Textarea};
 
 use crate::ui::app::{FileDialogKind, InputSlot, ManualImportStatus, SeexUi};
 use crate::ui::{components, locale, theme};

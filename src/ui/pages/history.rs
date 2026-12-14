@@ -5,7 +5,7 @@
 //! the window was, which showed nine entries in a page with room for twice that;
 //! it now takes the height the page has, so a taller window simply shows more.
 
-use gpui_kit::*;
+use gpui::*;
 
 use crate::ui::app::{SeexUi, copy_to_clipboard, first_line};
 use crate::ui::{components, locale, theme};

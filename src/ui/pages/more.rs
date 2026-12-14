@@ -5,7 +5,7 @@
 //! used to live in the top bar is not here either: it moved to the Font page,
 //! next to the font pickers.
 
-use gpui_kit::*;
+use gpui::*;
 
 use crate::ui::app::{SeexUi, UpdateState, version_is_newer};
 use crate::ui::{components, locale, theme};

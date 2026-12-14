@@ -1,9 +1,9 @@
 use crate::library_tools::LibraryInspection;
 use crate::text_export::Format;
 use crate::ui::{app::SeexUi, components, locale, theme};
-use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::text::TextView;
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::text::TextView;
 use std::sync::Arc;
 
 #[derive(Default)]

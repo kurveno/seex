@@ -6,8 +6,8 @@
 //! for the Han face that becomes a fallback chain, and one search box over the
 //! list.
 
-use gpui_kit::component::input::Input;
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::input::Input;
 
 use crate::ui::app::{InputSlot, SeexUi};
 use crate::ui::fonts::{self, FontSlot};

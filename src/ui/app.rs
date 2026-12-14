@@ -13,10 +13,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::{Root, Theme as KitTheme, ThemeMode};
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
+use gpui_component::{Root, Theme as KitTheme, ThemeMode};
 
 use crate::config::{AppConfig, ExportConfig, MonitorConfig};
 use crate::monitor::{MonitorHandle, MonitorState};
@@ -378,8 +378,8 @@ pub fn round_window_corners() {}
 pub fn run() {
     set_windows_app_id();
 
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
+    gpui_platform::application().run(|cx| {
+        gpui_component::init(cx);
 
         let dark = theme::detect_dark_mode();
         theme::set_dark_mode(dark);

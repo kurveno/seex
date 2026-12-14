@@ -6,8 +6,8 @@
 //! failed-ID list, which used to pop up over the page, is now shown inside the
 //! export panel where it cannot cover anything.
 
-use gpui_kit::component::input::Input;
-use gpui_kit::*;
+use gpui::*;
+use gpui_component::input::Input;
 
 use crate::ui::app::{ColorSlot, FileDialogKind, HintArea, InputSlot, PathField, SeexUi};
 use crate::ui::locale::Lang;

@@ -4,7 +4,7 @@
 //! (`src/main.rs`), only expressed as GPUI [`Rgba`] instead of `Color32`, so the
 //! ported pages come out pixel-for-pixel the same.
 
-use gpui_kit::*;
+use gpui::*;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// egui drew at 24pt for a 32px row; GPUI measures in pixels, so keep the same

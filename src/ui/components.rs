@@ -6,15 +6,15 @@
 //! 2px radius on `field_bg`, panels are square-cornered `surface` with a 1px
 //! `border` and 18×16 padding, and rows are `row_bg` with a `subtle_border`.
 
-use gpui_kit::*;
+use gpui::*;
 // The swatch element lives in the unstyled base layer, along with the
 // `Selectable` trait `Popover` asks of its trigger.
-use gpui_kit::base::{ColorSwatch, Selectable};
-use gpui_kit::component::Colorize as _;
-use gpui_kit::component::color_picker::ColorPickerState;
-use gpui_kit::component::input::InputState;
-use gpui_kit::component::popover::Popover;
-use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_base::{ColorSwatch, Selectable};
+use gpui_component::Colorize as _;
+use gpui_component::color_picker::ColorPickerState;
+use gpui_component::input::InputState;
+use gpui_component::popover::Popover;
+use gpui_component::slider::{Slider, SliderState};
 
 use crate::ui::theme;
 
@@ -619,7 +619,7 @@ pub fn color_setting(
         .child(
             div()
                 .w(px(100.0))
-                .child(gpui_kit::component::input::Input::new(input).h(px(28.0))),
+                .child(gpui_component::input::Input::new(input).h(px(28.0))),
         )
 }
 

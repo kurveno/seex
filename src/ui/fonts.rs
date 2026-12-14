@@ -6,7 +6,7 @@
 //! choice sits first, then the faces that actually suit the script, then
 //! everything else alphabetically — nothing is hidden.
 
-use gpui_kit::*;
+use gpui::*;
 use std::sync::Mutex;
 
 static ACTIVE: Mutex<Option<Font>> = Mutex::new(None);
