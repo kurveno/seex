@@ -129,57 +129,34 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let cadence = self
-            .state
-            .lock()
-            .map(|state| state.export_target == "cadence")
-            .unwrap_or(false);
-        if cadence {
-            // The Cadence settings are taller than the others. Rather than let
-            // them squeeze the failure list to nothing in a short window, the
-            // list keeps a usable height and the page scrolls.
-            return div()
-                .id("export-page-scroll")
-                .flex()
-                .flex_col()
-                .w_full()
-                .h_full()
-                .overflow_y_scroll()
-                .child(div().flex_shrink_0().child(self.export_run_panel(cx)))
-                .child(div().h(px(10.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(self.export_settings_panel(window, cx)),
-                )
-                .child(div().h(px(10.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .flex_shrink_0()
-                        .min_h(px(190.0))
-                        .child(self.failed_ids_panel(cx)),
-                )
-                .into_any_element();
-        }
+        // The settings panel grows with its rows — Cadence has the most of them, and
+        // a 20px field is 44px tall — so the page scrolls instead of squeezing the
+        // failure list: the list keeps a usable height, and nothing inside it (its
+        // own description, the empty-state line) is clipped by the panel outline.
         div()
+            .id("export-page-scroll")
             .flex()
             .flex_col()
             .w_full()
             .h_full()
-            // The two panels above keep their own height; the failure list below
-            // is the one that gives way when the window is short.
+            .overflow_y_scroll()
             .child(div().flex_shrink_0().child(self.export_run_panel(cx)))
-            .child(div().h(px(10.0)))
+            .child(div().h(px(10.0)).flex_shrink_0())
             .child(
                 div()
                     .flex_shrink_0()
                     .child(self.export_settings_panel(window, cx)),
             )
-            .child(div().h(px(10.0)))
-            .child(self.failed_ids_panel(cx))
+            .child(div().h(px(10.0)).flex_shrink_0())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .flex_shrink_0()
+                    .min_h(px(190.0))
+                    .child(self.failed_ids_panel(cx)),
+            )
             .into_any_element()
     }
 
