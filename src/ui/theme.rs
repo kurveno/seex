@@ -297,10 +297,6 @@ pub fn shadow_sm() -> Vec<BoxShadow> {
     hard_shadow(2.0)
 }
 
-pub fn shadow() -> Vec<BoxShadow> {
-    hard_shadow(4.0)
-}
-
 pub fn shadow_lg() -> Vec<BoxShadow> {
     hard_shadow(5.0)
 }

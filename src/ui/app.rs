@@ -1793,31 +1793,27 @@ impl SeexUi {
 
 impl Render for SeexUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The window is a comic panel floating over the desktop: the frame
-        // touches the top and left edges and leaves a transparent strip on the
-        // right and bottom for the thick rounded ink frame's hard offset shadow.
-        // Maximised, the frame goes square and fills the screen.
+        // The window is a comic panel floating over the desktop: a 4px ink
+        // outline ring around a rounded content card. There is no offset drop
+        // shadow on the window itself: a hard shadow behind a rounded frame
+        // pokes out as a second corner curve on the bottom and right, so the
+        // four corners would not match; without it every corner is the same
+        // clean arc. Maximised, the frame goes square and fills the screen.
         let maximised = window.is_maximized() || window.is_fullscreen();
-        let shadow_room = if maximised { 0.0 } else { 8.0 };
         let radius = if maximised { 0.0 } else { theme::WINDOW_RADIUS };
-        let frame = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(theme::border())
-            .rounded(px(radius));
-        let frame = if maximised {
-            frame
-        } else {
-            frame.shadow(theme::shadow())
-        };
+        let border = if maximised { 0.0 } else { theme::WINDOW_BORDER };
         // The ink outline is the outer background showing through as a 4px
         // padding ring around the rounded content card. Drawing it this way
         // guarantees the border stays the same width all the way around the
         // corners, with the title bar and status bar rounded to the card's
         // radius so their curves line up with the ring.
-        let frame = frame
-            .p(px(if maximised { 0.0 } else { theme::WINDOW_BORDER }))
+        let frame = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme::border())
+            .rounded(px(radius))
+            .p(px(border))
             .child(
                 div()
                     .flex()
@@ -1831,19 +1827,14 @@ impl Render for SeexUi {
                     ))
                     .font_weight(FontWeight::BOLD)
                     .bg(theme::card())
-                    .rounded(px((radius - theme::WINDOW_BORDER).max(0.0)))
+                    .rounded(px((radius - border).max(0.0)))
                     .child(self.title_bar(window, cx))
                     .child(self.top_bar(cx))
                     .child(self.central(window, cx))
                     .child(self.status_bar(window)),
             );
 
-        div()
-            .size_full()
-            .bg(transparent_black())
-            .pr(px(shadow_room))
-            .pb(px(shadow_room))
-            .child(frame)
+        div().size_full().bg(transparent_black()).child(frame)
     }
 }
 
