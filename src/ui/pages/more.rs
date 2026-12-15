@@ -64,13 +64,7 @@ impl SeexUi {
                 .flex_col()
                 .w_full()
                 .gap(px(10.0))
-                .child(components::section_header(
-                    locale::t("Appearance", "外观"),
-                    locale::t(
-                        "Theme, interface language and window behaviour.",
-                        "主题、界面语言与窗口行为。",
-                    ),
-                ))
+                .child(components::panel_title(locale::t("Appearance", "外观")))
                 .child(
                     div()
                         .flex()
@@ -130,13 +124,10 @@ impl SeexUi {
             .flex_col()
             .w_full()
             .gap(px(10.0))
-            .child(components::section_header(
-                locale::t("About & updates", "关于与更新"),
-                locale::t(
-                    "Version, repository and ways to support seex.",
-                    "版本、仓库以及支持 seex 的方式。",
-                ),
-            ))
+            .child(components::panel_title(locale::t(
+                "About & updates",
+                "关于与更新",
+            )))
             .child(
                 div()
                     .flex()

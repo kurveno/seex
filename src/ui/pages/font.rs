@@ -35,13 +35,7 @@ impl SeexUi {
             .flex_col()
             .w_full()
             .gap(px(12.0))
-            .child(components::section_header(
-                locale::t("Fonts", "字体"),
-                locale::t(
-                    "Pick any family installed on this machine.",
-                    "可选择本机已安装的任意字体。",
-                ),
-            ))
+            .child(components::panel_title(locale::t("Fonts", "字体")))
             .child(components::font_slot_row(
                 "font-slot-latin",
                 locale::t("Latin:", "西文:"),

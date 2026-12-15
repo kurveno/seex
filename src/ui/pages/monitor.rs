@@ -69,19 +69,15 @@ impl SeexUi {
         } else {
             (locale::t("● Paused", "● 已暂停"), theme::danger())
         };
-        let status_text: SharedString = match &self.manual_import_status {
-            Some(ManualImportStatus::Imported(count)) => match locale::lang() {
+        let status_text: Option<SharedString> = match &self.manual_import_status {
+            Some(ManualImportStatus::Imported(count)) => Some(match locale::lang() {
                 crate::ui::locale::Lang::En => format!("Imported {count} unique ID(s).").into(),
                 crate::ui::locale::Lang::Zh => format!("已导入 {count} 个唯一 ID。").into(),
-            },
+            }),
             Some(ManualImportStatus::NoIds) => {
-                locale::t("No LCSC component IDs found.", "未找到立创元件 ID。").into()
+                Some(locale::t("No LCSC component IDs found.", "未找到立创元件 ID。").into())
             }
-            None => locale::t(
-                "Copy an LCSC part number and it lands in the list below.",
-                "复制立创商城的器件编号，会自动进入下方的匹配列表。",
-            )
-            .into(),
+            None => None,
         };
 
         components::section(
@@ -122,13 +118,15 @@ impl SeexUi {
                         cx.notify();
                     }),
                 ))
-                .child(
-                    div()
+                .child(match status_text {
+                    Some(text) => div()
                         .flex_1()
                         .text_size(px(SMALL))
                         .text_color(theme::muted())
-                        .child(status_text),
-                )
+                        .child(text)
+                        .into_any_element(),
+                    None => div().flex_1().into_any_element(),
+                })
                 .child(components::hint(
                     components::button(
                         "toggle-history",
@@ -673,6 +671,18 @@ impl SeexUi {
         } else {
             ManualImportStatus::Imported(count)
         });
+        if count == 0 {
+            self.show_toast_info(locale::t(
+                "No LCSC component IDs found.",
+                "未找到立创元件 ID。",
+            ));
+        } else {
+            let message = match locale::lang() {
+                crate::ui::locale::Lang::En => format!("Imported {count} ID(s)."),
+                crate::ui::locale::Lang::Zh => format!("已导入 {count} 个 ID。"),
+            };
+            self.show_toast_success(message);
+        }
         self.import_input
             .update(cx, |state, cx| state.set_value("", window, cx));
     }
