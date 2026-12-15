@@ -2,7 +2,10 @@
 //!
 //! Every colour and corner radius the pages ask for comes through here, so the
 //! whole window — panels, rows, buttons, chips and the window chrome — shares
-//! one look: warm paper, hot pink ink and thick black comic outlines.
+//! one look: warm paper, ink outlines and thick black comic borders.
+//!
+//! The six comic themes are picked from the collage art that inspired the
+//! skin: pink, crimson, royal (blue + gold), sunset, mauve and neon.
 
 use gpui::*;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -50,29 +53,102 @@ pub fn detect_dark_mode() -> bool {
     matches!(dark_light::detect(), Ok(dark_light::Mode::Dark))
 }
 
+/// One of the six comic themes: the id the config stores, its two labels, the
+/// title-bar / selection ink, the sticker accent and the paper the page is
+/// printed on.
+struct ComicTheme {
+    id: &'static str,
+    en: &'static str,
+    zh: &'static str,
+    primary: [u8; 3],
+    accent: [u8; 3],
+    paper: [u8; 3],
+}
+
+const THEMES: [ComicTheme; 6] = [
+    ComicTheme {
+        id: "pink",
+        en: "Pink",
+        zh: "粉红",
+        primary: [240, 74, 134],
+        accent: [255, 210, 63],
+        paper: [253, 241, 225],
+    },
+    ComicTheme {
+        id: "crimson",
+        en: "Crimson",
+        zh: "绯红",
+        primary: [217, 62, 84],
+        accent: [255, 207, 112],
+        paper: [253, 240, 230],
+    },
+    ComicTheme {
+        id: "royal",
+        en: "Royal",
+        zh: "皇家",
+        primary: [45, 95, 214],
+        accent: [245, 191, 60],
+        paper: [253, 244, 224],
+    },
+    ComicTheme {
+        id: "sunset",
+        en: "Sunset",
+        zh: "日落",
+        primary: [242, 107, 58],
+        accent: [255, 210, 63],
+        paper: [253, 240, 228],
+    },
+    ComicTheme {
+        id: "mauve",
+        en: "Mauve",
+        zh: "藕紫",
+        primary: [154, 90, 134],
+        accent: [232, 197, 122],
+        paper: [251, 242, 234],
+    },
+    ComicTheme {
+        id: "neon",
+        en: "Neon",
+        zh: "霓虹",
+        primary: [124, 77, 255],
+        accent: [79, 216, 238],
+        paper: [246, 240, 251],
+    },
+];
+
+/// The six themes as `(id, English label, Chinese label)`, for the preset grid
+/// on the More page.
+pub const PRESETS: [(&str, &str, &str); 6] = [
+    ("pink", "Pink", "粉红"),
+    ("crimson", "Crimson", "绯红"),
+    ("royal", "Royal", "皇家"),
+    ("sunset", "Sunset", "日落"),
+    ("mauve", "Mauve", "藕紫"),
+    ("neon", "Neon", "霓虹"),
+];
+
+/// The canonical theme id for a stored name. The old twelve preset names are
+/// folded onto the nearest of the six comic themes, so settings saved before
+/// the comic skin still select a sensible palette.
 pub fn normalize_theme_name(theme: &str) -> String {
     match theme.to_ascii_lowercase().as_str() {
-        "graphite" | "forest" | "amber" | "rose" | "violet" | "teal" | "cobalt" | "sunset"
-        | "mint" | "indigo" | "coral" => theme.to_ascii_lowercase(),
-        _ => "ocean".to_string(),
+        "pink" | "rose" => "pink",
+        "crimson" | "coral" => "crimson",
+        "royal" | "ocean" | "cobalt" | "indigo" => "royal",
+        "sunset" | "amber" => "sunset",
+        "mauve" | "graphite" | "forest" | "mint" => "mauve",
+        "neon" | "violet" | "teal" => "neon",
+        _ => "pink",
     }
+    .to_string()
 }
 
 pub fn theme_index(theme: &str) -> u8 {
-    match normalize_theme_name(theme).as_str() {
-        "graphite" => 1,
-        "forest" => 2,
-        "amber" => 3,
-        "rose" => 4,
-        "violet" => 5,
-        "teal" => 6,
-        "cobalt" => 7,
-        "sunset" => 8,
-        "mint" => 9,
-        "indigo" => 10,
-        "coral" => 11,
-        _ => 0,
-    }
+    let normalized = normalize_theme_name(theme);
+    THEMES
+        .iter()
+        .position(|entry| entry.id == normalized)
+        .unwrap_or(0) as u8
 }
 
 pub fn set_theme_index(index: u8) {
@@ -83,6 +159,10 @@ pub fn current_theme_index() -> u8 {
     THEME_PRESET.load(Ordering::Relaxed)
 }
 
+fn current_theme() -> &'static ComicTheme {
+    &THEMES[(current_theme_index() as usize).min(THEMES.len() - 1)]
+}
+
 pub fn scaled_font(size: f32) -> f32 {
     (size * FONT_SCALE_FROM_CURRENT).round()
 }
@@ -91,45 +171,42 @@ fn rgb8(r: u8, g: u8, b: u8) -> Rgba {
     rgb(((r as u32) << 16) | ((g as u32) << 8) | b as u32)
 }
 
+fn blend(over: Rgba, under: Rgba, amount: f32) -> Rgba {
+    let mix = |a: f32, b: f32| a * (1.0 - amount) + b * amount;
+    Rgba {
+        r: mix(over.r, under.r),
+        g: mix(over.g, under.g),
+        b: mix(over.b, under.b),
+        a: 1.0,
+    }
+}
+
 /// The ink every outline, shadow and piece of text in the comic skin uses.
 pub fn ink() -> Rgba {
     rgb8(0x22, 0x1b, 0x2c)
 }
 
-/// The warm paper the page sits on.
+/// The warm paper the page sits on, tinted by the chosen theme.
 pub fn paper() -> Rgba {
-    rgb8(0xfd, 0xf1, 0xe1)
+    let color = current_theme().paper;
+    rgb8(color[0], color[1], color[2])
 }
 
-/// The cream panels, cards and speech bubbles are cut from.
+/// The cream panels, cards and speech bubbles are cut from: the theme's paper
+/// lightened toward white.
 pub fn card() -> Rgba {
-    rgb8(0xff, 0xfa, 0xf0)
+    blend(paper(), white(), 0.55)
 }
 
-/// The sunny yellow of comic bursts and highlight stickers.
-pub fn yellow() -> Rgba {
-    rgb8(0xff, 0xd2, 0x3f)
+/// The sunny sticker colour of the current theme (yellow on pink / royal /
+/// sunset, gold on crimson / mauve, cyan on neon).
+pub fn accent() -> Rgba {
+    let color = current_theme().accent;
+    rgb8(color[0], color[1], color[2])
 }
-
-/// The accent colours the theme buttons pick between, in their comic-print
-/// versions: bright, saturated inks that read well on cream paper.
-const ACCENTS: [[u8; 3]; 12] = [
-    [29, 141, 219],  // ocean
-    [107, 100, 124], // graphite
-    [36, 174, 106],  // forest
-    [230, 148, 28],  // amber
-    [240, 74, 134],  // rose
-    [155, 93, 229],  // violet
-    [0, 178, 178],   // teal
-    [47, 107, 255],  // cobalt
-    [255, 107, 61],  // sunset
-    [47, 214, 163],  // mint
-    [91, 91, 240],   // indigo
-    [255, 93, 93],   // coral
-];
 
 pub fn primary() -> Rgba {
-    let color = ACCENTS[(current_theme_index().min(11)) as usize];
+    let color = current_theme().primary;
     rgb8(color[0], color[1], color[2])
 }
 
@@ -146,7 +223,7 @@ pub fn surface() -> Rgba {
 }
 
 pub fn row_bg() -> Rgba {
-    rgb8(0xff, 0xfd, 0xf8)
+    blend(paper(), white(), 0.82)
 }
 
 pub fn border() -> Rgba {
@@ -174,19 +251,19 @@ pub fn text_color() -> Rgba {
 }
 
 pub fn field_bg() -> Rgba {
-    rgb8(0xff, 0xfd, 0xf8)
+    blend(paper(), white(), 0.82)
 }
 
 pub fn widget_hover_bg() -> Rgba {
-    rgb8(0xff, 0xe3, 0xee)
+    blend(primary(), white(), 0.82)
 }
 
 pub fn top_bar_button_bg() -> Rgba {
-    rgb8(0xff, 0xf6, 0xe8)
+    blend(paper(), white(), 0.45)
 }
 
 pub fn top_bar_hover() -> Rgba {
-    rgb8(0xff, 0xe3, 0xee)
+    blend(primary(), white(), 0.82)
 }
 
 /// A pastel sticker fill for chips: mostly white with a wash of the chip's

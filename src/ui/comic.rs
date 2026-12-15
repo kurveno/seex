@@ -113,7 +113,7 @@ pub fn window_control(
     let hover_bg = if danger {
         theme::danger()
     } else {
-        theme::yellow()
+        theme::accent()
     };
     let hover_fg = if danger {
         theme::white()
@@ -148,7 +148,7 @@ pub fn apply_kit(cx: &mut App) {
     let card: Hsla = theme::card().into();
     let paper: Hsla = theme::app_bg().into();
     let white: Hsla = theme::white().into();
-    let yellow: Hsla = theme::yellow().into();
+    let yellow: Hsla = theme::accent().into();
     let text: Hsla = theme::text_color().into();
     let muted: Hsla = theme::muted().into();
     let pink: Hsla = theme::primary().into();
@@ -168,6 +168,7 @@ pub fn apply_kit(cx: &mut App) {
         kit.radius = px(theme::RADIUS_MD);
         kit.radius_lg = px(theme::RADIUS_LG);
         kit.shadow = true;
+        kit.font_size = px(20.0);
 
         let colors = &mut kit.colors;
         colors.background = paper;

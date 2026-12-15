@@ -1423,7 +1423,7 @@ impl SeexUi {
                             .px(px(8.0))
                             .py(px(2.0))
                             .rounded(px(8.0))
-                            .bg(theme::yellow())
+                            .bg(theme::accent())
                             .border(px(2.0))
                             .border_color(theme::border())
                             .font(fonts::display_font())
@@ -1804,25 +1804,39 @@ impl Render for SeexUi {
             .flex()
             .flex_col()
             .size_full()
-            .font(fonts::ui_font(
-                self.font_latin.clone(),
-                self.han_fallbacks.clone(),
-            ))
-            .font_weight(FontWeight::BOLD)
-            .bg(theme::card())
-            .border(px(theme::WINDOW_BORDER))
-            .border_color(theme::border())
+            .bg(theme::border())
             .rounded(px(radius));
         let frame = if maximised {
             frame
         } else {
-            frame.shadow(theme::shadow_lg())
+            frame.shadow(theme::shadow())
         };
+        // The ink outline is the outer background showing through as a 4px
+        // padding ring around the rounded content card. Drawing it this way
+        // guarantees the border stays the same width all the way around the
+        // corners, with the title bar and status bar rounded to the card's
+        // radius so their curves line up with the ring.
         let frame = frame
-            .child(self.title_bar(window, cx))
-            .child(self.top_bar(cx))
-            .child(self.central(window, cx))
-            .child(self.status_bar(window));
+            .p(px(if maximised { 0.0 } else { theme::WINDOW_BORDER }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .font(fonts::ui_font(
+                        self.font_latin.clone(),
+                        self.han_fallbacks.clone(),
+                    ))
+                    .font_weight(FontWeight::BOLD)
+                    .bg(theme::card())
+                    .rounded(px((radius - theme::WINDOW_BORDER).max(0.0)))
+                    .child(self.title_bar(window, cx))
+                    .child(self.top_bar(cx))
+                    .child(self.central(window, cx))
+                    .child(self.status_bar(window)),
+            );
 
         div()
             .size_full()

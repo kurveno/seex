@@ -99,6 +99,8 @@ impl SeexUi {
                 div().w_full().h(px(box_height)).child(
                     Textarea::new(&self.import_input)
                         .h(px(box_height))
+                        .text_size(px(22.0))
+                        .font_weight(FontWeight::BOLD)
                         .border(px(theme::BORDER_SM))
                         .border_color(theme::border())
                         .rounded(px(theme::RADIUS_MD))

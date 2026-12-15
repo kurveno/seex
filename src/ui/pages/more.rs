@@ -13,21 +13,8 @@ use crate::ui::{components, locale, theme};
 const MORE_PANEL_HEIGHT: f32 = 300.0;
 const BODY: f32 = 20.0;
 
-/// The twelve presets, in the order the egui grid listed them.
-const PRESETS: [(&str, &str, &str); 12] = [
-    ("ocean", "Ocean", "海洋"),
-    ("graphite", "Graphite", "石墨"),
-    ("forest", "Forest", "森林"),
-    ("amber", "Amber", "琥珀"),
-    ("rose", "Rose", "玫瑰"),
-    ("violet", "Violet", "紫罗兰"),
-    ("teal", "Teal", "青色"),
-    ("cobalt", "Cobalt", "钴蓝"),
-    ("sunset", "Sunset", "日落"),
-    ("mint", "Mint", "薄荷"),
-    ("indigo", "Indigo", "靛蓝"),
-    ("coral", "Coral", "珊瑚"),
-];
+/// The six comic themes, from the collage art the skin is drawn from.
+const PRESETS: [(&str, &str, &str); 6] = theme::PRESETS;
 
 impl SeexUi {
     pub(crate) fn more_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -50,7 +37,7 @@ impl SeexUi {
 
     fn preferences_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = div().flex().flex_col().w_full().gap(px(12.0));
-        for row in PRESETS.chunks(4) {
+        for row in PRESETS.chunks(3) {
             let mut line = div().flex().flex_row().w_full().gap(px(12.0));
             for (id, en, zh) in row {
                 let id = *id;

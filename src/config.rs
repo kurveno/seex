@@ -28,7 +28,7 @@ impl Default for AppConfig {
             monitor: MonitorConfig::default(),
             ui_language: "english".to_string(),
             show_donate: true,
-            theme: "ocean".to_string(),
+            theme: "pink".to_string(),
             latin_font: None,
             han_font: None,
         }

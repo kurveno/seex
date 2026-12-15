@@ -661,6 +661,8 @@ pub fn color_setting(
         .child(
             div().w(px(100.0)).child(
                 Input::new(input)
+                    .text_size(px(20.0))
+                    .font_weight(FontWeight::BOLD)
                     .border(px(theme::BORDER_SM))
                     .border_color(theme::border())
                     .rounded(px(theme::RADIUS_SM)),
@@ -680,7 +682,8 @@ pub fn color_setting(
 pub fn form_input(state: &Entity<InputState>) -> Input {
     Input::new(state)
         .with_size(Size::Large)
-        .text_size(px(20.0))
+        .text_size(px(22.0))
+        .font_weight(FontWeight::BOLD)
         .border(px(theme::BORDER_SM))
         .border_color(theme::border())
         .rounded(px(theme::RADIUS_MD))
@@ -691,6 +694,8 @@ pub fn form_input(state: &Entity<InputState>) -> Input {
 /// (parallel count, font search).
 pub fn form_input_compact(state: &Entity<InputState>) -> Input {
     Input::new(state)
+        .text_size(px(20.0))
+        .font_weight(FontWeight::BOLD)
         .border(px(theme::BORDER_SM))
         .border_color(theme::border())
         .rounded(px(theme::RADIUS_SM))
