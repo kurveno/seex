@@ -442,7 +442,7 @@ pub fn run() {
             FontFallbacks::from_fonts(fonts::han_chain(AppConfig::load().han_font.as_deref())),
         ));
 
-        let bounds = Bounds::new(point(px(120.0), px(80.0)), size(px(1080.0), px(900.0)));
+        let bounds = Bounds::new(point(px(120.0), px(80.0)), size(px(1144.0), px(900.0)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(1080.0), px(720.0))),
@@ -1497,6 +1497,25 @@ impl SeexUi {
                     .child(self.nav_item(Page::Export, locale::t("Export", "导出"), cx))
                     .child(self.nav_item(Page::Settings, locale::t("Settings", "设置"), cx)),
             )
+            .child(components::hint(
+                components::top_bar_button(
+                    "pin-toggle",
+                    112.0,
+                    locale::t("Keep on top", "窗口置顶"),
+                    self.pin_on_top,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.pin_on_top = !this.pin_on_top;
+                        set_always_on_top(this.pin_on_top);
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Keep the seex window above other windows",
+                    "让 seex 窗口始终显示在其他窗口之上",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ))
             .child(components::hint(
                 components::button(
                     "top-github",

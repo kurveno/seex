@@ -115,33 +115,6 @@ impl SeexUi {
                                 cx.notify();
                             }),
                         )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .w_full()
-                        .gap(px(10.0))
-                        .child(row_label(locale::t("Window:", "窗口:")))
-                        .child(components::hint(
-                            components::selectable(
-                                "toggle-pin",
-                                locale::t("Keep on top", "窗口置顶"),
-                                self.pin_on_top,
-                                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                    this.pin_on_top = !this.pin_on_top;
-                                    crate::ui::app::set_always_on_top(this.pin_on_top);
-                                    cx.notify();
-                                }),
-                            ),
-                            locale::t(
-                                "Keep the seex window above other windows",
-                                "让 seex 窗口始终显示在其他窗口之上",
-                            ),
-                            crate::ui::app::HintArea::StatusBar,
-                            cx,
-                        )),
                 ),
         )
         .into_any_element()
@@ -315,31 +288,6 @@ impl SeexUi {
                 );
             }
         }
-
-        // GitHub repository + star button.
-        body = body.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .flex_wrap()
-                .w_full()
-                .gap(px(12.0))
-                .child(components::button(
-                    "github-star",
-                    locale::t("★ Star on GitHub", "★ GitHub 点个 Star"),
-                    true,
-                    cx.listener(|_this, _event: &ClickEvent, _window, cx| {
-                        cx.open_url(REPO_URL);
-                    }),
-                ))
-                .child(
-                    div()
-                        .text_size(px(SMALL))
-                        .text_color(theme::muted())
-                        .child("github.com/kurveno/seex"),
-                ),
-        );
 
         // Donation QR: the toggle and the code live together, so switching it
         // on shows the code right where the user is looking.
