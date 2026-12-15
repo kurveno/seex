@@ -273,24 +273,18 @@ pub fn white() -> Rgba {
     rgb(0xffffff)
 }
 
-/// The hard offset print shadow every panel, button and row casts: no blur,
-/// ink coloured, dropped down and to the right.
+/// The hard offset print shadow the buttons, chips, rows and inputs cast: no
+/// blur, ink coloured, dropped down and to the right. Panels do not carry one:
+/// their outline sits flush with the page bounds, so a drop shadow behind a
+/// rounded panel would only fill the corners' transparent notches and make the
+/// bottom-right corner look square — the panels stay clean ink outlines.
 pub fn shadow_sm() -> Vec<BoxShadow> {
     hard_shadow(2.0)
 }
 
-pub fn shadow_lg() -> Vec<BoxShadow> {
-    hard_shadow(5.0)
-}
-
 fn hard_shadow(offset: f32) -> Vec<BoxShadow> {
-    // A translucent ink shadow: solid ink would fill the rounded corner's
-    // transparent notch behind the card and make the bottom-right corner look
-    // square, while a lighter wash reads as a cast shadow and keeps the ink
-    // outline's curve clear.
-    let shadow = Rgba { a: 0.55, ..ink() };
     vec![BoxShadow {
-        color: shadow.into(),
+        color: ink().into(),
         offset: point(px(offset), px(offset)),
         blur_radius: px(0.0),
         spread_radius: px(0.0),

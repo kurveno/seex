@@ -275,7 +275,6 @@ fn panel(min_height: f32, body: impl IntoElement) -> Div {
         .border(px(theme::BORDER))
         .border_color(theme::border())
         .rounded(px(theme::RADIUS_LG))
-        .shadow(theme::shadow_lg())
         .child(body);
 
     if min_height > 0.0 {
