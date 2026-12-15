@@ -27,6 +27,7 @@ mod step_logo;
 mod step_model;
 mod text_export;
 mod ui;
+mod update;
 mod util;
 
 fn main() {

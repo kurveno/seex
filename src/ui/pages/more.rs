@@ -7,7 +7,7 @@
 
 use gpui::*;
 
-use crate::ui::app::{SeexUi, UpdateState, version_is_newer};
+use crate::ui::app::{SeexUi, version_is_newer};
 use crate::ui::{components, locale, theme};
 
 const MORE_PANEL_HEIGHT: f32 = 300.0;
@@ -117,13 +117,7 @@ impl SeexUi {
         let update = self
             .update_state
             .lock()
-            .map(|state| UpdateState {
-                checking: state.checking,
-                checked: state.checked,
-                latest_version: state.latest_version.clone(),
-                release_url: state.release_url.clone(),
-                error: state.error.clone(),
-            })
+            .map(|state| state.clone())
             .unwrap_or_default();
 
         let mut body = div()
@@ -190,14 +184,31 @@ impl SeexUi {
                         locale::t("Update available", "发现新版本"),
                         latest
                     ));
+                if update.updating {
+                    line = line.child(
+                        div()
+                            .text_color(theme::muted())
+                            .child(locale::t("Updating...", "正在更新...")),
+                    );
+                } else {
+                    line = line.child(components::button(
+                        "install-update",
+                        locale::t("Update now", "立即更新"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_update_install();
+                            cx.notify();
+                        }),
+                    ));
+                }
                 if let Some(url) = update.release_url {
                     line = line.child(
                         div()
-                            .id("download-update")
+                            .id("release-page")
                             .cursor_pointer()
                             .text_color(theme::primary())
                             .underline()
-                            .child(locale::t("Download update", "下载更新"))
+                            .child(locale::t("Release page", "发布页面"))
                             .on_click(cx.listener(
                                 move |_this, _event: &ClickEvent, _window, cx| {
                                     cx.open_url(&url);
@@ -206,6 +217,54 @@ impl SeexUi {
                     );
                 }
                 body = body.child(line);
+
+                if update.updating {
+                    let detail = match update.total {
+                        Some(total) if total > 0 => format!(
+                            "{} {}% ({:.1} / {:.1} MB)",
+                            locale::t("Downloading", "正在下载"),
+                            (update.downloaded * 100 / total).min(100),
+                            update.downloaded as f64 / (1024.0 * 1024.0),
+                            total as f64 / (1024.0 * 1024.0)
+                        ),
+                        _ => format!(
+                            "{} {:.1} MB",
+                            locale::t("Downloading", "正在下载"),
+                            update.downloaded as f64 / (1024.0 * 1024.0)
+                        ),
+                    };
+                    body = body.child(
+                        div()
+                            .text_size(px(BODY))
+                            .text_color(theme::muted())
+                            .child(detail),
+                    );
+                    if let Some(total) = update.total.filter(|total| *total > 0) {
+                        let fraction = (update.downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                        body = body.child(
+                            div()
+                                .w_full()
+                                .h(px(6.0))
+                                .rounded(px(3.0))
+                                .bg(theme::field_bg())
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(fraction.max(0.02)))
+                                        .bg(theme::primary()),
+                                ),
+                        );
+                    }
+                }
+                if let Some(error) = update.install_error {
+                    body = body.child(
+                        div()
+                            .text_size(px(BODY))
+                            .text_color(theme::danger())
+                            .child(error),
+                    );
+                }
             } else if update.checked {
                 body = body.child(
                     div()

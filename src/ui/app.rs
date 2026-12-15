@@ -111,6 +111,16 @@ pub struct UpdateState {
     pub checked: bool,
     pub latest_version: Option<String>,
     pub release_url: Option<String>,
+    /// Where this build's release asset can be downloaded; `None` for a
+    /// platform the release has no build for.
+    pub asset_url: Option<String>,
+    /// The asset is being downloaded / swapped in on the worker thread.
+    pub updating: bool,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    /// Why the automatic update could not be finished; the release page link
+    /// beside it is the fallback.
+    pub install_error: Option<String>,
     pub error: Option<String>,
 }
 
@@ -118,6 +128,14 @@ pub struct UpdateState {
 pub struct GitHubRelease {
     pub tag_name: String,
     pub html_url: String,
+    #[serde(default)]
+    pub assets: Vec<GitHubAsset>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct GitHubAsset {
+    pub name: String,
+    pub browser_download_url: String,
 }
 
 #[derive(Clone, Copy)]
@@ -377,6 +395,9 @@ pub fn round_window_corners() {}
 /// Opens the window and keeps it alive until the user closes it.
 pub fn run() {
     set_windows_app_id();
+    // A previous in-app update renamed the old binary aside; it can only be
+    // removed now that the old process is gone.
+    crate::update::cleanup_old_binary();
 
     gpui_platform::application().run(|cx| {
         gpui_component::init(cx);
@@ -954,6 +975,13 @@ impl SeexUi {
                 state.checked = true;
                 match result {
                     Ok(release) => {
+                        let assets: Vec<(String, String)> = release
+                            .assets
+                            .iter()
+                            .map(|asset| (asset.name.clone(), asset.browser_download_url.clone()))
+                            .collect();
+                        state.asset_url =
+                            crate::update::release_asset_url(&release.tag_name, &assets);
                         state.latest_version =
                             Some(release.tag_name.trim_start_matches('v').to_string());
                         state.release_url = Some(release.html_url);
@@ -982,6 +1010,11 @@ impl SeexUi {
             .clone()
             .unwrap_or_else(|| RELEASES_WEB_URL.to_string());
         Some((latest, url))
+    }
+
+    /// Starts downloading and installing the waiting update right now.
+    pub fn start_update_install(&self) {
+        spawn_update_install(Arc::clone(&self.update_state));
     }
 
     pub fn start_file_dialog(&mut self, kind: FileDialogKind, cx: &mut Context<Self>) {
@@ -1514,6 +1547,30 @@ impl SeexUi {
                     let Some((version, url)) = self.available_update() else {
                         return div().into_any_element();
                     };
+                    // With a downloadable asset the click installs the update in
+                    // place; a platform the release has no build for falls back to
+                    // the release page, as before.
+                    let installable = self
+                        .update_state
+                        .lock()
+                        .map(|state| state.asset_url.is_some())
+                        .unwrap_or(false);
+                    if installable {
+                        let state = Arc::clone(&self.update_state);
+                        return components::status_button(
+                            "update-available",
+                            format!(
+                                "{} v{version} — {}",
+                                locale::t("Update to", "更新到"),
+                                locale::t("install", "安装")
+                            ),
+                            theme::primary(),
+                            move |_event: &ClickEvent, _window, _cx| {
+                                spawn_update_install(Arc::clone(&state));
+                            },
+                        )
+                        .into_any_element();
+                    }
                     return components::status_button(
                         "update-available",
                         format!(
@@ -1640,6 +1697,61 @@ pub fn snapshot_config(
     }
 }
 
+/// Downloads and installs the update the background check found, on a worker
+/// thread. Progress lands in `UpdateState` (the 250ms tick repaints it); on
+/// success `crate::update::install_downloaded` starts the new executable and
+/// ends this process, so the only path that returns here is a failure.
+pub fn spawn_update_install(state: Arc<Mutex<UpdateState>>) {
+    let (tag, asset_url) = {
+        let Ok(mut state) = state.lock() else {
+            return;
+        };
+        if state.updating {
+            return;
+        }
+        let Some(version) = state.latest_version.clone() else {
+            return;
+        };
+        if !version_is_newer(&version, env!("CARGO_PKG_VERSION")) {
+            return;
+        }
+        let Some(url) = state.asset_url.clone() else {
+            state.install_error = Some(
+                "this release has no build for this platform; download it from the release page"
+                    .to_string(),
+            );
+            return;
+        };
+        state.updating = true;
+        state.downloaded = 0;
+        state.total = None;
+        state.install_error = None;
+        (format!("v{version}"), url)
+    };
+
+    std::thread::spawn(move || {
+        let result = (|| -> Result<(), String> {
+            let asset = crate::update::current_asset_name(&tag)
+                .ok_or_else(|| "this release has no build for this platform".to_string())?;
+            let progress_state = Arc::clone(&state);
+            let downloaded =
+                crate::update::download_asset(&asset_url, &asset, move |written, total| {
+                    if let Ok(mut state) = progress_state.lock() {
+                        state.downloaded = written;
+                        state.total = total;
+                    }
+                })?;
+            crate::update::install_downloaded(&downloaded, &tag)
+        })();
+        if let Err(error) = result {
+            if let Ok(mut state) = state.lock() {
+                state.updating = false;
+                state.install_error = Some(error);
+            }
+        }
+    });
+}
+
 pub fn build_keyword(match_quick: bool, match_full: bool) -> String {
     let mut parts = Vec::new();
     if match_full {
@@ -1726,6 +1838,7 @@ pub async fn fetch_latest_release() -> Result<GitHubRelease, String> {
     Ok(GitHubRelease {
         tag_name,
         html_url: web_url,
+        assets: Vec::new(),
     })
 }
 
