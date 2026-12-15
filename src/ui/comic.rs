@@ -101,15 +101,26 @@ pub fn title_backdrop() -> impl IntoElement {
     .size_full()
 }
 
+/// Which pictogram a title-bar window button carries.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WindowControlIcon {
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
 /// One of the three chunky window buttons in the comic title bar. Clicking it
 /// drives the window library directly (`minimize_window`, `zoom_window`,
-/// `remove_window`), which works the same on every platform.
+/// `remove_window`), which works the same on every platform. The minimize and
+/// maximize icons are drawn as shapes rather than font glyphs so they come out
+/// the same visual size as the × instead of the tiny "□" glyph.
 pub fn window_control(
     id: &'static str,
-    glyph: &'static str,
-    danger: bool,
+    icon: WindowControlIcon,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let danger = icon == WindowControlIcon::Close;
     let hover_bg = if danger {
         theme::danger()
     } else {
@@ -119,6 +130,50 @@ pub fn window_control(
         theme::white()
     } else {
         theme::text_color()
+    };
+    let ink = theme::border();
+    let marker: AnyElement = match icon {
+        WindowControlIcon::Minimize => div()
+            .w(px(15.0))
+            .h(px(3.0))
+            .rounded(px(1.5))
+            .bg(ink)
+            .into_any_element(),
+        WindowControlIcon::Maximize => div()
+            .size(px(15.0))
+            .rounded(px(2.0))
+            .border(px(2.5))
+            .border_color(ink)
+            .into_any_element(),
+        WindowControlIcon::Restore => div()
+            .relative()
+            .size(px(17.0))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(1.0))
+                    .top(px(1.0))
+                    .size(px(11.0))
+                    .rounded(px(1.5))
+                    .border(px(2.0))
+                    .border_color(ink),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(1.0))
+                    .bottom(px(1.0))
+                    .size(px(11.0))
+                    .rounded(px(1.5))
+                    .border(px(2.0))
+                    .border_color(ink),
+            )
+            .into_any_element(),
+        WindowControlIcon::Close => div()
+            .font(crate::ui::fonts::display_font())
+            .text_size(px(18.0))
+            .child("✕")
+            .into_any_element(),
     };
     div()
         .id(id)
@@ -131,13 +186,11 @@ pub fn window_control(
         .border(px(theme::BORDER_SM))
         .border_color(theme::border())
         .shadow(theme::shadow_sm())
-        .font(crate::ui::fonts::display_font())
-        .text_size(px(17.0))
         .text_color(theme::text_color())
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .on_click(on_click)
-        .child(glyph)
+        .child(marker)
 }
 
 /// Pushes the comic palette into the gpui-component theme, so the widgets the

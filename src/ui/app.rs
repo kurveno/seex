@@ -1364,7 +1364,6 @@ impl SeexUi {
     /// strip with the arrow badge, the seex wordmark, a yellow tagline sticker
     /// and the three chunky window buttons on the right.
     fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let maximize_glyph = if window.is_maximized() { "▣" } else { "□" };
         let is_macos = cfg!(target_os = "macos");
         let corner = if window.is_maximized() || window.is_fullscreen() {
             px(0.0)
@@ -1466,20 +1465,21 @@ impl SeexUi {
                     .gap(px(8.0))
                     .child(comic::window_control(
                         "comic-window-min",
-                        "–",
-                        false,
+                        comic::WindowControlIcon::Minimize,
                         cx.listener(|_, _: &ClickEvent, window, _| window.minimize_window()),
                     ))
                     .child(comic::window_control(
                         "comic-window-max",
-                        maximize_glyph,
-                        false,
+                        if window.is_maximized() {
+                            comic::WindowControlIcon::Restore
+                        } else {
+                            comic::WindowControlIcon::Maximize
+                        },
                         cx.listener(|_, _: &ClickEvent, window, _| window.zoom_window()),
                     ))
                     .child(comic::window_control(
                         "comic-window-close",
-                        "✕",
-                        true,
+                        comic::WindowControlIcon::Close,
                         cx.listener(|_, _: &ClickEvent, window, _| window.remove_window()),
                     )),
             )

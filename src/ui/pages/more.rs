@@ -13,7 +13,7 @@ use crate::ui::{components, theme};
 
 const BODY: f32 = 20.0;
 const SMALL: f32 = 14.0;
-const DONATION_HEIGHT: f32 = 220.0;
+const DONATION_HEIGHT: f32 = 340.0;
 
 /// The repository users are sent to for the Star button.
 pub const REPO_URL: &str = "https://github.com/kurveno/seex";
