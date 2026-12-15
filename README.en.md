@@ -16,37 +16,7 @@
 
 **SeEx** is a desktop tool that batch-exports LCSC components into formats that Altium Designer (AD), KiCad and Cadence (OrCAD Capture / Allegro) can use.
 
-## ✨ Features
-
-### KiCad
-
-- Export `Symbol`, `Footprint` and `3D` model formats that KiCad can use.
-- Export in batches, or one at a time.
-
-### Altium Designer (AD)
-
-- Export a component's `schlib` and `pcblib` on its own (`pcblib` already embeds the `step` model).
-- Export in batches as well.
-- Export several components into one `schlib`/`pcblib`, i.e. a merged export.
-
-### Cadence (OrCAD Capture / Allegro)
-
-- Bind the `Cadence` installation folder on the **Export** page once, before the first export.
-- `seex` runs the local `tclsh` and `allegro.exe` to build the `.olb`, `.dra`, `.psm` and `.pad`; no importing or `SKILL` loading inside `Cadence`.
-- Export `3D` models (`step`), with the model already mapped into the footprint at the position EasyEDA uses.
-- Standard packages (chip resistors and capacitors, `SOT`, `SOD`, `SOIC`, `QFN`, ...) get lands calculated per `IPC-7352` and checked against the manufacturer's; other packages keep the manufacturer's lands, with silkscreen, assembly layer and place bound generated per `IPC-7352`.
-- Output goes to `<output>/<library>_cadence/` by default.
-
-### Shared
-
-- All targets support exporting metadata in Chinese or English.
-- All targets support multi-threaded downloads.
-- All targets support adding new components to an existing library previously exported by `seex`.
-- All targets support a custom schematic stroke and fill colour.
-- All targets support exporting `3D` models on their own.
-- The LCEDA logo (watermark) is removed from `3D` models by default and the model rebuilt; when it cannot be removed safely the original model is kept, and those components are listed in the export result.
-
-## 🔄 Workflow
+## ✨ Features && 🔄 Workflow
 
 <div align="center">
   <img src="imgs/workflow.png" alt="npnp/seex workflow: LCSC part numbers → seex / npnp → KiCad, Altium, Cadence" width="900"/>
@@ -149,24 +119,6 @@
 - `Altium Designer 23.x` ~ `Latest`
 - `Cadence SPB 25.1` ~ `26.1` (OrCAD X Capture / Allegro X); a licensed `Allegro` product is required
 
-## 🚀 Install and Use
-
-### Download
-
-Download the archive for your platform from [Releases](https://github.com/kurveno/seex/releases), unpack it and run `seex.exe` — no installation needed.
-
-### Build from source
-
-```bash
-git clone https://github.com/kurveno/seex.git
-cd seex
-cargo build --release
-```
-
-The UI is built on upstream `gpui 0.3` (with `gpui-base 1.0` and `gpui-component 1.0`); `gpui-kit` is no longer used.
-
-The executable is written to `target/release/seex.exe`.
-
 ### Basic flow
 
 1. On the `Monitor` page, copy a part number from the LCSC store (e.g. `C2040`), or import an ID file.
@@ -194,12 +146,6 @@ A little grumbling:
   - You can even have `AI` analyse a project for you, and then call `npnp` to export the components it needs. That way you no longer have to search and pick parts by hand — you only have to verify the result.
   - If you already have the part numbers to export, even better: feed them straight to `npnp`.
   - You can also use `npnp` as a `CI` tool.
-
-## 🗺️ Roadmap
-
-- Support more `EDA` tools, such as `pads`.
-- Keep improving the current workflow and fix more hidden `bugs`.
-- Keep improving the interaction and the user experience, refine the icons, and try new design languages.
 
 ## 🤝 Contributing
 

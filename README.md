@@ -16,37 +16,7 @@
 
 **SeEx** 是一个批量导出立创商城元件为 Altium Designer（AD）、KiCad、Cadence（OrCAD Capture / Allegro）可用格式的桌面工具。
 
-## ✨ 功能特性
-
-### KiCad
-
-- 导出 KiCad 可用的 `Symbol`、`Footprint`、`3D` 模型格式。
-- 支持批量导出，也支持单独导出。
-
-### Altium Designer（AD）
-
-- 单独导出器件的 `schlib`、`pcblib`（`pcblib` 已经内嵌了 `step` 模型）。
-- 支持批量导出。
-- 支持把多个器件导出到同一个 `schlib`、`pcblib`，即合并导出。
-
-### Cadence（OrCAD Capture / Allegro）
-
-- 首次导出前在「导出」页绑定 `Cadence` 安装目录，之后无需再设置。
-- 直接调用本机的 `tclsh` 与 `allegro.exe` 生成 `.olb`、`.dra`、`.psm`、`.pad`，无需在 `Cadence` 中手动导入或加载 `SKILL`。
-- 导出 `3D` 模型（`step`），封装中已按立创EDA的位置映射好模型。
-- 标准封装（贴片阻容、`SOT`、`SOD`、`SOIC`、`QFN` 等）按 `IPC-7352` 计算焊盘并核对厂家焊盘；其余封装保留厂家焊盘，按 `IPC-7352` 规则生成丝印、装配层和占位区。
-- 输出默认在 `<输出目录>/<库名>_cadence/`。
-
-### 共同特性
-
-- 均支持选择中英文元数据导出。
-- 均支持多线程下载。
-- 均支持向已现存的经由 `seex` 导出的库里添加新的器件/元件。
-- 均支持自定义原理图的描边和填充颜色。
-- 均支持单独导出 `3D` 模型。
-- 默认去除 `3D` 模型上的立创EDA标志（水印），重建模型；无法安全去除时保留原模型，并在导出结果中列出这些元件。
-
-## 🔄 工作流
+## ✨ 功能特性 && 🔄 工作流
 
 <div align="center">
   <img src="imgs/workflow.png" alt="npnp/seex 工作流：立创商城编号 → seex / npnp → KiCad、Altium、Cadence" width="900"/>
@@ -149,24 +119,6 @@
 - `Altium Designer 23.x` ~ `Latest`
 - `Cadence SPB 25.1` ~ `26.1`（OrCAD X Capture / Allegro X），需要可用的 `Allegro` 产品许可
 
-## 🚀 安装与使用
-
-### 下载
-
-从 [Releases](https://github.com/kurveno/seex/releases) 下载对应平台的压缩包，解压后直接运行 `seex.exe`，无需安装。
-
-### 从源码构建
-
-```bash
-git clone https://github.com/kurveno/seex.git
-cd seex
-cargo build --release
-```
-
-界面基于上游的 `gpui 0.3`（配合 `gpui-base 1.0` 与 `gpui-component 1.0`），不再依赖 `gpui-kit`。
-
-可执行文件位于 `target/release/seex.exe`。
-
 ### 基本流程
 
 1. 在 `监听` 页复制立创商城的器件编号（如 `C2040`），或手动导入 ID 文件。
@@ -194,12 +146,6 @@ cargo build --release
   - 你甚至可以让 `AI` 帮你分析某个工程，然后调用 `npnp` 导出所需要的元件。这样就不必再手动搜索挑选器件，只需要核验把关即可。
   - 如果你有待导出元件的客编号，那就更好了，直接喂给 `npnp` 导出即可。
   - 你也可以将 `npnp` 作为 `CI` 工具。
-
-## 🗺️ 路线图
-
-- 支持更多的 `EDA` 工具，类似 `pads` 等。
-- 继续完善现在的工作流，修复更多隐藏的 `bug`。
-- 持续优化交互功能，提升用户使用体验，优化图标，尝试新的设计语言。
 
 ## 🤝 贡献
 
