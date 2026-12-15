@@ -227,7 +227,7 @@ impl SeexUi {
     }
 
     fn export_run_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let (matched_count, running, result, progress, target, output_path) = self
+        let (matched_count, running, result, progress, output_path) = self
             .state
             .lock()
             .map(|state| {
@@ -238,7 +238,6 @@ impl SeexUi {
                     state.export_progress.as_ref().map(|progress| {
                         (progress.current, progress.total, progress.message.clone())
                     }),
-                    state.export_target.clone(),
                     state.export_output_path.clone(),
                 )
             })
@@ -249,19 +248,10 @@ impl SeexUi {
             .lock()
             .map(|state| state.export_target == "cadence" && !cadence_ready(&state))
             .unwrap_or(false);
-        let target_label = match target.as_str() {
-            "kicad" => "KiCad",
-            "cadence" => "Cadence",
-            _ => "Altium",
-        };
-        let folder = if output_path.trim().is_empty() {
-            locale::t("no output folder yet", "尚未设置导出目录").to_string()
-        } else {
-            output_path.clone()
-        };
 
-        // One compact row: title + count and the target/path summary on the
-        // left, the primary Export button on the right.
+        // One compact row: title + Ready chip on the left, the primary Export
+        // button on the right. The output path lives in the settings row below,
+        // so it does not need to be repeated here.
         let mut body = div().flex().flex_col().w_full().gap(px(8.0)).child(
             div()
                 .flex()
@@ -272,33 +262,20 @@ impl SeexUi {
                 .child(
                     div()
                         .flex()
-                        .flex_col()
+                        .flex_row()
+                        .items_center()
                         .flex_1()
                         .min_w(px(0.0))
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(components::panel_title(locale::t(
-                                    "Export EDA libraries",
-                                    "导出 EDA 库",
-                                )))
-                                .child(components::metric_pill(
-                                    locale::t("Ready", "待导出"),
-                                    matched_count,
-                                    theme::primary(),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(SMALL))
-                                .text_color(theme::muted())
-                                .text_ellipsis()
-                                .child(format!("{target_label}  ·  {folder}")),
-                        ),
+                        .gap(px(10.0))
+                        .child(components::panel_title(locale::t(
+                            "Export EDA libraries",
+                            "导出 EDA 库",
+                        )))
+                        .child(components::metric_pill(
+                            locale::t("Ready", "待导出"),
+                            matched_count,
+                            theme::primary(),
+                        )),
                 )
                 .child(components::hint(
                     components::primary_button(
@@ -332,13 +309,25 @@ impl SeexUi {
                 )),
         );
 
-        if let Some((current, total, message)) = progress {
+        // The progress bar stays visible for the whole export run, not only
+        // between updates, so the user can always see that seex is working.
+        let bar = if let Some((current, total, message)) = progress {
             let value = if total > 0 {
                 current as f32 / total as f32
             } else {
                 0.0
             };
-            body = body.child(components::progress_bar(value, message));
+            Some(components::progress_bar(value, message).into_any_element())
+        } else if running {
+            Some(
+                components::progress_bar(0.08, locale::t("Exporting...", "正在导出..."))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+        if let Some(bar) = bar {
+            body = body.child(div().flex().flex_row().items_center().w_full().child(bar));
         }
 
         if let Some(result) = &result {
@@ -369,13 +358,18 @@ impl SeexUi {
             }
             if !output_path.trim().is_empty() {
                 let path = output_path.clone();
+                let error_prefix: SharedString =
+                    locale::t("Folder not found: ", "目录不存在：").into();
                 metric_row = metric_row.child(components::hint(
                     components::small_button(
                         "open-export-folder",
                         locale::t("Open folder", "打开输出目录"),
-                        move |_event: &ClickEvent, _window, _cx: &mut gpui::App| {
-                            open_folder(&path);
-                        },
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            if let Err(err) = open_folder(&path) {
+                                this.show_toast_error(format!("{error_prefix}{err}"));
+                                cx.notify();
+                            }
+                        }),
                     ),
                     locale::t(
                         "Open the output folder in the file manager",
@@ -1171,30 +1165,61 @@ impl SeexUi {
     }
 }
 
-/// Opens a folder in the desktop's file manager.
-fn open_folder(path: &str) {
+/// Opens a folder in the desktop's file manager. Returns the offending path
+/// when it does not exist or the file manager could not be started.
+fn open_folder(path: &str) -> Result<(), String> {
+    let trimmed = path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return Err(path.to_string());
+    }
+    if !std::path::Path::new(trimmed).exists() {
+        return Err(trimmed.to_string());
+    }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("explorer").arg(path).spawn();
+        // Explorer does not take forward slashes in a folder argument — it
+        // silently falls back to Documents. Hand it the native backslash path.
+        let native = trimmed.replace('/', "\\");
+        std::process::Command::new("explorer")
+            .arg(&native)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("open").arg(path).spawn();
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
     }
     #[cfg(not(any(unix, target_os = "windows")))]
     {
-        let _ = path;
+        let _ = trimmed;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::failure_reason;
+    use super::open_folder;
     use super::symbol_library;
+
+    #[test]
+    fn opening_a_missing_folder_names_the_missing_path() {
+        let missing = "Z:/seex-does-not-exist/definitely-missing";
+        assert_eq!(open_folder(missing), Err(missing.to_string()));
+    }
 
     #[test]
     fn a_symbol_folder_stands_for_the_default_library_in_it() {
