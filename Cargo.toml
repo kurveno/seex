@@ -36,6 +36,7 @@ gpui = { version = "0.3.0", features = ["font-kit", "wayland"] }
 gpui-base = "1.0.0"
 gpui-platform = { package = "gpui_platform", version = "0.3.0" }
 gpui-component = "1.0.0"
+raw-window-handle = "0.6.2"
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
 # Use Pathfinder's portable backend: its ARM LLVM intrinsics are incompatible

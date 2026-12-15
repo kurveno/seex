@@ -252,6 +252,10 @@ pub struct SeexUi {
     /// Set while the comic title bar has the pointer pressed, so the first
     /// motion turns into a window drag.
     title_drag: bool,
+    /// `(width, height, scale, maximised)` the native rounded window region was
+    /// last built for; rebuilding it only when one of these changes keeps the
+    /// per-frame render free of region work.
+    window_region: Option<(f32, f32, f32, bool)>,
     pub show_matched: bool,
     pub clear_confirm: bool,
     last_theme_check: Instant,
@@ -456,6 +460,7 @@ pub fn run() {
 
         let opened = cx.open_window(options, |window, cx| {
             window.set_window_title(&app_title());
+            crate::ui::windowing::install(window);
             let view = cx.new(|cx| SeexUi::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
         });
@@ -586,6 +591,7 @@ impl SeexUi {
             page: Page::Monitor,
             pin_on_top: false,
             title_drag: false,
+            window_region: None,
             show_matched: true,
             clear_confirm: false,
             last_theme_check: Instant::now(),
@@ -1800,6 +1806,18 @@ impl Render for SeexUi {
         // four corners would not match; without it every corner is the same
         // clean arc. Maximised, the frame goes square and fills the screen.
         let maximised = window.is_maximized() || window.is_fullscreen();
+        let viewport = window.viewport_size();
+        let region_key = (
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            window.scale_factor(),
+            maximised,
+        );
+        if self.window_region != Some(region_key) {
+            self.window_region = Some(region_key);
+            let region_radius = if maximised { 0.0 } else { theme::WINDOW_RADIUS };
+            crate::ui::windowing::apply_rounded_region(window, cx, region_radius);
+        }
         let radius = if maximised { 0.0 } else { theme::WINDOW_RADIUS };
         let border = if maximised { 0.0 } else { theme::WINDOW_BORDER };
         // The ink outline is the outer background showing through as a 4px

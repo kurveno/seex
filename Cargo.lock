@@ -5522,6 +5522,7 @@ dependencies = [
  "image",
  "log",
  "pathfinder_simd",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "resvg 0.50.0",
