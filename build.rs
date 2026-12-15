@@ -20,7 +20,9 @@ fn main() {
 
     let svg = fs::read_to_string("assets/icons/seex.svg").expect("failed to read seex SVG logo");
     let options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("failed to parse seex SVG logo");
+    let resolvers = resvg::usvg::Resolvers::default();
+    let tree = resvg::usvg::Tree::from_str(&svg, &options, &resolvers)
+        .expect("failed to parse seex SVG logo");
     let png = render_png(&tree, 256);
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is required"));
     let png_path = out_dir.join("seex.png");
