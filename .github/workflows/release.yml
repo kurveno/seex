@@ -115,22 +115,22 @@ jobs:
             @(
               '[Setup]'
               'AppId={{A5AE338A-F870-4DB2-98A1-03C7B012A699}'
-              'AppName=SeEx'
+              'AppName=seex'
               "AppVersion=$version"
-              "AppVerName=SeEx $version"
+              "AppVerName=seex $version"
               'AppPublisher=kurveno'
               'AppPublisherURL=https://github.com/kurveno/seex'
               'AppSupportURL=https://github.com/kurveno/seex'
               'AppUpdatesURL=https://github.com/kurveno/seex/releases'
               'ArchitecturesAllowed=x64'
               'ArchitecturesInstallIn64BitMode=x64'
-              'DefaultDirName={autopf}\SeEx'
-              'DefaultGroupName=SeEx'
+              'DefaultDirName={autopf}\seex'
+              'DefaultGroupName=seex'
               'DisableProgramGroupPage=yes'
               'OutputDir=.'
               "OutputBaseFilename=$setupBase"
               "SetupIconFile=$icon"
-              "UninstallDisplayName=SeEx $version"
+              "UninstallDisplayName=seex $version"
               'Compression=lzma'
               'SolidCompression=yes'
               'UninstallDisplayIcon={app}\seex.exe'
@@ -139,14 +139,14 @@ jobs:
               "Source: `"$bin`"; DestDir: `"{app}`"; Flags: ignoreversion"
               ''
               '[Icons]'
-              'Name: "{group}\SeEx"; Filename: "{app}\seex.exe"'
-              'Name: "{autodesktop}\SeEx"; Filename: "{app}\seex.exe"; Tasks: desktopicon'
+              'Name: "{group}\seex"; Filename: "{app}\seex.exe"'
+              'Name: "{autodesktop}\seex"; Filename: "{app}\seex.exe"; Tasks: desktopicon'
               ''
               '[Tasks]'
               'Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked'
               ''
               '[Run]'
-              'Filename: "{app}\seex.exe"; Description: "Launch SeEx"; Flags: nowait postinstall skipifsilent'
+              'Filename: "{app}\seex.exe"; Description: "Launch seex"; Flags: nowait postinstall skipifsilent'
             ) | Set-Content -Path $iss -Encoding UTF8
             & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" $iss
             $assets.Add("$setupBase.exe")

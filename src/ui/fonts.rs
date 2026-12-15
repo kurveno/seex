@@ -2,7 +2,7 @@
 //! fallback chain for Han characters.
 //!
 //! GPUI can list what the system has installed (`cx.text_system().all_font_names()`),
-//! which is why SeEx moved off egui; the lists here are ordered so the current
+//! which is why seex moved off egui; the lists here are ordered so the current
 //! choice sits first, then the faces that actually suit the script, then
 //! everything else alphabetically — nothing is hidden.
 

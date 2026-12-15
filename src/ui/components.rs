@@ -1,4 +1,4 @@
-//! Reusable pieces of the SeEx chrome, moved out of `main.rs` so both front ends
+//! Reusable pieces of the seex chrome, moved out of `main.rs` so both front ends
 //! read the same metrics.
 //!
 //! Everything here mirrors the egui originals: the body/button face is

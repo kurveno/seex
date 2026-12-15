@@ -19,7 +19,7 @@ pub fn default_save_path(filename: &str) -> String {
         .map(|dirs| {
             dirs.document_dir()
                 .unwrap_or(dirs.home_dir())
-                .join("SeEx")
+                .join("seex")
                 .join(filename)
         })
         .map(|path| normalize_path_string(&path.to_string_lossy()))
@@ -119,7 +119,7 @@ impl MonitorState {
             export_cadence_mode: "full".to_string(),
             export_merge: false,
             export_append: false,
-            export_library_name: "SeExMerged".to_string(),
+            export_library_name: "seexMerged".to_string(),
             export_parallel: 4,
             export_continue_on_error: false,
             export_lcsc_english: false,
@@ -667,8 +667,8 @@ mod tests {
     #[test]
     fn normalizes_windows_path_separators() {
         assert_eq!(
-            normalize_path_string(r"C:\Users\Admin\Desktop\SeEx"),
-            "C:/Users/Admin/Desktop/SeEx"
+            normalize_path_string(r"C:\Users\Admin\Desktop\seex"),
+            "C:/Users/Admin/Desktop/seex"
         );
     }
 

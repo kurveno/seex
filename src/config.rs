@@ -104,7 +104,7 @@ impl Default for ExportConfig {
             cadence_mode: "full".to_string(),
             merge: false,
             append: false,
-            library_name: "SeExMerged".to_string(),
+            library_name: "seexMerged".to_string(),
             parallel: 4,
             continue_on_error: false,
             lcsc_english: false,

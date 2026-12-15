@@ -1,6 +1,6 @@
 //! The Font page: the language switch and the two installed-font pickers.
 //!
-//! This page is why SeEx moved to GPUI: egui could only use the faces it was
+//! This page is why seex moved to GPUI: egui could only use the faces it was
 //! given at start-up, while GPUI can enumerate everything the system has
 //! installed. The shape follows CAPS — a slot for the Roman-script face, a slot
 //! for the Han face that becomes a fallback chain, and one search box over the

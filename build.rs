@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 fn render_png(tree: &resvg::usvg::Tree, size: u32) -> Vec<u8> {
     let mut pixmap =
-        resvg::tiny_skia::Pixmap::new(size, size).expect("failed to allocate SeEx logo raster");
+        resvg::tiny_skia::Pixmap::new(size, size).expect("failed to allocate seex logo raster");
     // seex.svg uses a 1024 x 1024 viewBox. Keep the source coordinate system
     // explicit so the whole mark is rendered into every generated icon size.
     let scale = size as f32 / 1024.0;
@@ -12,19 +12,19 @@ fn render_png(tree: &resvg::usvg::Tree, size: u32) -> Vec<u8> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    pixmap.encode_png().expect("failed to encode SeEx PNG logo")
+    pixmap.encode_png().expect("failed to encode seex PNG logo")
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icons/seex.svg");
 
-    let svg = fs::read_to_string("assets/icons/seex.svg").expect("failed to read SeEx SVG logo");
+    let svg = fs::read_to_string("assets/icons/seex.svg").expect("failed to read seex SVG logo");
     let options = resvg::usvg::Options::default();
-    let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("failed to parse SeEx SVG logo");
+    let tree = resvg::usvg::Tree::from_str(&svg, &options).expect("failed to parse seex SVG logo");
     let png = render_png(&tree, 256);
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is required"));
     let png_path = out_dir.join("seex.png");
-    fs::write(&png_path, &png).expect("failed to write SeEx PNG logo");
+    fs::write(&png_path, &png).expect("failed to write seex PNG logo");
 
     #[cfg(windows)]
     {
@@ -52,7 +52,7 @@ fn main() {
             ico.extend_from_slice(data);
         }
         let ico_path = out_dir.join("seex.ico");
-        fs::write(&ico_path, ico).expect("failed to write SeEx ICO logo");
+        fs::write(&ico_path, ico).expect("failed to write seex ICO logo");
 
         let mut resource = winresource::WindowsResource::new();
         resource.set_icon(ico_path.to_str().expect("ICO path must be valid UTF-8"));

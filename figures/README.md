@@ -4,7 +4,7 @@ Sources for the figures shown in `README.md` and `README.en.md`:
 
 | figure | what it shows | files |
 | --- | --- | --- |
-| `workflow` | LCSC part numbers → SeEx / npnp → KiCad, Altium, Cadence | `imgs/workflow.svg`, `imgs/workflow-zh.svg` |
+| `workflow` | LCSC part numbers → seex / npnp → KiCad, Altium, Cadence | `imgs/workflow.svg`, `imgs/workflow-zh.svg` |
 | `family` | the npnp / seex family tree (nlbn, npnp, seex) | `imgs/family.svg`, `imgs/family-zh.svg` |
 | `versions` | supported EDA versions | `imgs/versions.svg`, `imgs/versions-zh.svg` |
 | `grumble` | three-panel comic on reskins and clones | `imgs/grumble.svg`, `imgs/grumble-zh.svg` |

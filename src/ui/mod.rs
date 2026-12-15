@@ -1,4 +1,4 @@
-//! The GPUI front end for SeEx.
+//! The GPUI front end for seex.
 //!
 //! This tree is the replacement for the egui UI that still lives in `src/main.rs`
 //! on the `refactor/gpui-ui` branch. It is compiled both by the `seex-gpui` bin

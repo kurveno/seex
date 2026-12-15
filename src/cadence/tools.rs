@@ -1,4 +1,4 @@
-//! Drives the locally installed Cadence tools to turn SeEx's generated sources into
+//! Drives the locally installed Cadence tools to turn seex's generated sources into
 //! final library files, without opening any Cadence window:
 //!
 //! * Capture Library XML -> `.olb` through Cadence's own `tclsh.exe` with
@@ -816,7 +816,7 @@ fn journal_tail(dir: &Path) -> Option<String> {
     let text = fs::read_to_string(dir.join("allegro.jrl")).ok()?;
     let lines: Vec<&str> = text
         .lines()
-        .filter(|line| line.contains("ERROR") || line.contains("SeEx"))
+        .filter(|line| line.contains("ERROR") || line.contains("seex"))
         .collect();
     (!lines.is_empty()).then(|| lines[lines.len().saturating_sub(3)..].join(" | "))
 }

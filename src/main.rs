@@ -1,4 +1,4 @@
-//! SeEx: the clipboard monitor and EDA library exporter.
+//! seex: the clipboard monitor and EDA library exporter.
 //!
 //! The window is drawn with GPUI; everything under `src/ui/` is the front end,
 //! and the pipeline modules below do the EasyEDA/LCSC → KiCad/Altium work.

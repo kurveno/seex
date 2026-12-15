@@ -175,14 +175,14 @@ fn stage_windows(current: &Path, downloaded: &Path) -> Result<(), String> {
     let _ = fs::remove_file(&old);
     fs::copy(downloaded, &staged).map_err(|error| {
         format!(
-            "cannot write {}: {error} (put SeEx in a folder you can write to, or update from the release page)",
+            "cannot write {}: {error} (put seex in a folder you can write to, or update from the release page)",
             staged.display()
         )
     })?;
     fs::rename(current, &old).map_err(|error| {
         let _ = fs::remove_file(&staged);
         format!(
-            "cannot move {} aside: {error} (put SeEx in a folder you can write to, or update from the release page)",
+            "cannot move {} aside: {error} (put seex in a folder you can write to, or update from the release page)",
             current.display()
         )
     })?;
@@ -227,7 +227,7 @@ fn stage_unix(current: &Path, binary: &Path) -> Result<(), String> {
     let staged = parent.join(".seex.new");
     fs::copy(binary, &staged).map_err(|error| {
         format!(
-            "cannot write {}: {error} (put SeEx in a folder you can write to, or update from the release page)",
+            "cannot write {}: {error} (put seex in a folder you can write to, or update from the release page)",
             staged.display()
         )
     })?;
@@ -240,7 +240,7 @@ fn stage_unix(current: &Path, binary: &Path) -> Result<(), String> {
     fs::rename(&staged, current).map_err(|error| {
         let _ = fs::remove_file(&staged);
         format!(
-            "cannot replace {}: {error} (put SeEx in a folder you can write to, or update from the release page)",
+            "cannot replace {}: {error} (put seex in a folder you can write to, or update from the release page)",
             current.display()
         )
     })

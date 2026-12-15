@@ -1,4 +1,4 @@
-//! The SeEx palette and font plumbing, in the comic-book skin.
+//! The seex palette and font plumbing, in the comic-book skin.
 //!
 //! Every colour and corner radius the pages ask for comes through here, so the
 //! whole window — panels, rows, buttons, chips and the window chrome — shares
@@ -26,6 +26,11 @@ pub const BORDER: f32 = 3.0;
 /// Width of the outline list rows and chips carry, one step thinner so a
 /// stack of them inside a panel does not turn into a wall of black.
 pub const BORDER_SM: f32 = 2.0;
+/// The window itself is a big comic panel: a thick ink outline around a
+/// generously rounded corner, with the hard print shadow falling on the paper
+/// outside it.
+pub const WINDOW_RADIUS: f32 = 22.0;
+pub const WINDOW_BORDER: f32 = 4.0;
 
 /// The comic skin is the app's look on this branch: it restyles the whole
 /// window, not just the accent colour.

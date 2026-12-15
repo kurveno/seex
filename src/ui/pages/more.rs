@@ -79,7 +79,7 @@ impl SeexUi {
                 .gap(px(10.0))
                 .child(components::section_header(
                     locale::t("Preferences", "偏好设置"),
-                    locale::t("Choose what SeEx displays.", "选择显示内容。"),
+                    locale::t("Choose what seex displays.", "选择显示内容。"),
                 ))
                 .child(
                     div()
@@ -128,7 +128,7 @@ impl SeexUi {
             .gap(px(10.0))
             .child(components::section_header(
                 locale::t("Updates", "更新"),
-                locale::t("Keep SeEx up to date", "检查 SeEx 是否有新版本"),
+                locale::t("Keep seex up to date", "检查 seex 是否有新版本"),
             ))
             .child(
                 div()

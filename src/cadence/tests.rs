@@ -216,7 +216,7 @@ fn single_symbols_stay_homogeneous() {
 #[test]
 fn library_xml_wraps_packages() {
     let part = build_capture_part(&sample_symbol(), "LM321_C7950", "c7950_lm321");
-    let xml = render_library_xml("SeEx.olb", &[part.xml.clone(), part.xml]);
+    let xml = render_library_xml("seex.olb", &[part.xml.clone(), part.xml]);
     assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\""));
     assert_eq!(xml.matches("<Package>").count(), 2);
     assert_eq!(xml.matches("<DefaultFont>").count(), 24);

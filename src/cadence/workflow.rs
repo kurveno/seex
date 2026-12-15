@@ -2896,7 +2896,7 @@ mod tests {
     fn refuses_library_open_in_capture() {
         let dir = std::env::temp_dir().join(format!("seex_lock_test_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let olb = dir.join("SeExLib.olb");
+        let olb = dir.join("seexLib.olb");
         fs::write(&olb, "x").unwrap();
         assert!(ensure_not_open_in_capture(&olb).is_ok());
         fs::write(dir.join("SEEXLIB.OLBlck"), "x").unwrap();

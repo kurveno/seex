@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icons/seex.svg" alt="SeEx Logo" width="200"/>
+  <img src="assets/icons/seex.svg" alt="seex Logo" width="200"/>
 </div>
 
 <div align="center">
@@ -14,7 +14,7 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
-**SeEx** 是一个批量导出立创商城元件为 Altium Designer（AD）、KiCad、Cadence（OrCAD Capture / Allegro）可用格式的桌面工具。
+**seex** 是一个批量导出立创商城元件为 Altium Designer（AD）、KiCad、Cadence（OrCAD Capture / Allegro）可用格式的桌面工具。
 
 ## ✨ 功能特性 && 🔄 工作流
 
@@ -25,7 +25,7 @@
 ## 📸 界面预览
 
 <details>
-  <summary>SeEx 界面预览（点击展开）</summary>
+  <summary>seex 界面预览（点击展开）</summary>
 
 <table>
   <tr>
@@ -167,7 +167,7 @@
 
 ## 📄 许可证
 
-本项目采用自定义的 **SeEx Non-Commercial Share-Alike License 1.0**：允许学习、修改与再分发，但**禁止任何形式的商业使用**，且修改后的作品需以相同许可共享。完整条款请参阅 [LICENSE](LICENSE)。
+本项目采用自定义的 **seex Non-Commercial Share-Alike License 1.0**：允许学习、修改与再分发，但**禁止任何形式的商业使用**，且修改后的作品需以相同许可共享。完整条款请参阅 [LICENSE](LICENSE)。
 
 > [!NOTE]
 > 项目源码虽已完全公开，但请务必遵循 [LICENSE](LICENSE) 进行使用。

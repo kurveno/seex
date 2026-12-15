@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icons/seex.svg" alt="SeEx Logo" width="200"/>
+  <img src="assets/icons/seex.svg" alt="seex Logo" width="200"/>
 </div>
 
 <div align="center">
@@ -14,7 +14,7 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
-**SeEx** is a desktop tool that batch-exports LCSC components into formats that Altium Designer (AD), KiCad and Cadence (OrCAD Capture / Allegro) can use.
+**seex** is a desktop tool that batch-exports LCSC components into formats that Altium Designer (AD), KiCad and Cadence (OrCAD Capture / Allegro) can use.
 
 ## ✨ Features && 🔄 Workflow
 
@@ -25,7 +25,7 @@
 ## 📸 Screenshots
 
 <details>
-  <summary>SeEx GUI (click to expand)</summary>
+  <summary>seex GUI (click to expand)</summary>
 
 <table>
   <tr>
@@ -167,7 +167,7 @@ The entries are in no particular order; they follow the development timeline.
 
 ## 📄 License
 
-This project uses the custom **SeEx Non-Commercial Share-Alike License 1.0**: studying, modifying and redistributing are allowed, **commercial use of any kind is not**, and modified works must be shared under the same license. The full terms are in [LICENSE](LICENSE).
+This project uses the custom **seex Non-Commercial Share-Alike License 1.0**: studying, modifying and redistributing are allowed, **commercial use of any kind is not**, and modified works must be shared under the same license. The full terms are in [LICENSE](LICENSE).
 
 > [!NOTE]
 > Although the source code is fully public, please follow the [LICENSE](LICENSE) when using this project.

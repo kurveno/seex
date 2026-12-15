@@ -314,7 +314,7 @@ pub struct SeexUi {
 }
 
 pub fn app_title() -> String {
-    "SeEx: seek and export".to_string()
+    "seex: seek and export".to_string()
 }
 
 /// Keeps the window above the others, the way the old `PIN` button did.
@@ -447,20 +447,28 @@ pub fn run() {
             }),
             app_owns_titlebar_drag: true,
             window_decorations: Some(WindowDecorations::Client),
+            // Transparent window so the rounded comic frame's corners and its
+            // hard offset shadow can fall on the desktop instead of a square
+            // window box.
+            window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
 
         let opened = cx.open_window(options, |window, cx| {
             window.set_window_title(&app_title());
             let view = cx.new(|cx| SeexUi::new(window, cx));
-            cx.new(|cx| Root::new(view, window, cx).bg(theme::app_bg()))
+            cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
         });
         // gpui opens the window asynchronously: round its corners once it exists.
         cx.spawn(async move |cx| {
             let _ = &cx;
             match opened.await {
-                Ok(_) => round_window_corners(),
-                Err(error) => eprintln!("SeEx: could not open its window: {error}"),
+                Ok(_) => {
+                    if !theme::is_comic() {
+                        round_window_corners();
+                    }
+                }
+                Err(error) => eprintln!("seex: could not open its window: {error}"),
             }
         })
         .detach();
@@ -471,7 +479,9 @@ pub fn run() {
             cx.background_executor()
                 .timer(Duration::from_millis(800))
                 .await;
-            round_window_corners();
+            if !theme::is_comic() {
+                round_window_corners();
+            }
         })
         .detach();
     });
@@ -1323,11 +1333,16 @@ impl SeexUi {
     }
 
     /// The comic title bar the window draws for itself: an accent-coloured
-    /// strip with the arrow badge, the SeEx wordmark, a yellow tagline sticker
+    /// strip with the arrow badge, the seex wordmark, a yellow tagline sticker
     /// and the three chunky window buttons on the right.
     fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let maximize_glyph = if window.is_maximized() { "▣" } else { "□" };
         let is_macos = cfg!(target_os = "macos");
+        let corner = if window.is_maximized() || window.is_fullscreen() {
+            px(0.0)
+        } else {
+            px(theme::WINDOW_RADIUS - theme::WINDOW_BORDER)
+        };
         let bar = div()
             .id("title-bar")
             .relative()
@@ -1340,6 +1355,8 @@ impl SeexUi {
             .pl(px(if is_macos { 78.0 } else { 12.0 }))
             .pr(px(12.0))
             .gap(px(10.0))
+            .rounded_tl(corner)
+            .rounded_tr(corner)
             .bg(theme::primary())
             .border_b(px(theme::BORDER))
             .border_color(theme::border())
@@ -1399,7 +1416,7 @@ impl SeexUi {
                             .font(fonts::display_logo_font())
                             .text_size(px(26.0))
                             .text_color(theme::white())
-                            .child("SeEx"),
+                            .child("seex"),
                     )
                     .child(
                         div()
@@ -1671,6 +1688,16 @@ impl SeexUi {
             .h(px(52.0))
             .px(px(PADDING))
             .py(px(5.0))
+            .rounded_bl(px(if window.is_maximized() || window.is_fullscreen() {
+                0.0
+            } else {
+                theme::WINDOW_RADIUS - theme::WINDOW_BORDER
+            }))
+            .rounded_br(px(if window.is_maximized() || window.is_fullscreen() {
+                0.0
+            } else {
+                theme::WINDOW_RADIUS - theme::WINDOW_BORDER
+            }))
             .bg(theme::surface())
             .border_t(px(theme::BORDER))
             .border_color(theme::border())
@@ -1766,7 +1793,14 @@ impl SeexUi {
 
 impl Render for SeexUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        // The window is a comic panel floating over the desktop: the frame
+        // touches the top and left edges and leaves a transparent strip on the
+        // right and bottom for the thick rounded ink frame's hard offset shadow.
+        // Maximised, the frame goes square and fills the screen.
+        let maximised = window.is_maximized() || window.is_fullscreen();
+        let shadow_room = if maximised { 0.0 } else { 8.0 };
+        let radius = if maximised { 0.0 } else { theme::WINDOW_RADIUS };
+        let frame = div()
             .flex()
             .flex_col()
             .size_full()
@@ -1775,13 +1809,27 @@ impl Render for SeexUi {
                 self.han_fallbacks.clone(),
             ))
             .font_weight(FontWeight::BOLD)
-            .bg(theme::app_bg())
-            .border(px(theme::BORDER))
+            .bg(theme::card())
+            .border(px(theme::WINDOW_BORDER))
             .border_color(theme::border())
+            .rounded(px(radius));
+        let frame = if maximised {
+            frame
+        } else {
+            frame.shadow(theme::shadow_lg())
+        };
+        let frame = frame
             .child(self.title_bar(window, cx))
             .child(self.top_bar(cx))
             .child(self.central(window, cx))
-            .child(self.status_bar(window))
+            .child(self.status_bar(window));
+
+        div()
+            .size_full()
+            .bg(transparent_black())
+            .pr(px(shadow_room))
+            .pb(px(shadow_room))
+            .child(frame)
     }
 }
 
@@ -1983,7 +2031,7 @@ pub async fn fetch_latest_release() -> Result<GitHubRelease, String> {
     let api_response = client
         .get(RELEASES_API_URL)
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "SeEx")
+        .header("User-Agent", "seex")
         .send()
         .await
         .map_err(|error| error.to_string())?;
@@ -1998,7 +2046,7 @@ pub async fn fetch_latest_release() -> Result<GitHubRelease, String> {
     let api_status = api_response.status();
     let web_response = client
         .get(RELEASES_WEB_URL)
-        .header("User-Agent", "SeEx")
+        .header("User-Agent", "seex")
         .send()
         .await
         .map_err(|error| {
@@ -2136,7 +2184,7 @@ fn set_windows_app_id() {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
 
-    let app_id: Vec<u16> = OsStr::new("kurveno.SeEx")
+    let app_id: Vec<u16> = OsStr::new("kurveno.seex")
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();

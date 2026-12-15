@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::monitor::{ExportProgressCallback, ExportProgressState, MonitorState};
 
-const DEFAULT_LIBRARY_NAME: &str = "SeExMerged";
+const DEFAULT_LIBRARY_NAME: &str = "seexMerged";
 const DEFAULT_OUTPUT_DIR: &str = "export_export";
 
 #[derive(Clone)]
