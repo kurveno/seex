@@ -116,12 +116,6 @@
   <img src="imgs/versions.svg" alt="Supported EDA versions: KiCad 9.0 ~ Latest, Altium Designer 23.x ~ Latest, Cadence SPB 25.1 ~ 26.1" width="900"/>
 </div>
 
-### Basic flow
-
-1. On the `Monitor` page, copy a part number from the LCSC store (e.g. `C2040`), or import an ID file.
-2. Open the `Export` page and choose the `Altium`, `KiCad` or `Cadence` target and the export scope; for `Cadence`, bind the installation folder first.
-3. Click `Export library`, then pick up the generated library files from the output folder.
-
 ## 📖 Project History
 
 <div align="center">
@@ -133,10 +127,6 @@ A little grumbling:
 <div align="center">
   <img src="imgs/grumble.svg" alt="A little grumbling: many “similar” projects appeared lately, but reskinning a basic tool for sale is tasteless" width="900"/>
 </div>
-
-## 🧩 Sister Project
-
-- [npnp](https://github.com/kurveno/npnp) — the `cli` version of `seex`, built to be called directly by `AI`/agents/`CI`.
 
 ## 🤝 Contributing
 

@@ -116,12 +116,6 @@
   <img src="imgs/versions-zh.svg" alt="支持的 EDA 版本：KiCad 9.0 ~ Latest、Altium Designer 23.x ~ Latest、Cadence SPB 25.1 ~ 26.1" width="900"/>
 </div>
 
-### 基本流程
-
-1. 在 `监听` 页复制立创商城的器件编号（如 `C2040`），或手动导入 ID 文件。
-2. 进入 `导出` 页，选择 `Altium`、`KiCad` 或 `Cadence` 目标与导出范围；`Cadence` 需先绑定安装目录。
-3. 点击 `导出库`，完成后到输出目录取用生成的库文件。
-
 ## 📖 项目历程
 
 <div align="center">
@@ -133,10 +127,6 @@
 <div align="center">
   <img src="imgs/grumble-zh.svg" alt="一点小吐槽：市面上多了许多“相似”项目，但换皮售卖基础工具真的太没品了" width="900"/>
 </div>
-
-## 🧩 姐妹项目
-
-- [npnp](https://github.com/kurveno/npnp) — `seex` 的 `cli` 版本，`AI`/`Agent`/`CI` 可直接调用。
 
 ## 🤝 贡献
 
