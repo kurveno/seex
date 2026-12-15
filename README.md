@@ -127,14 +127,9 @@
 
 ## 📖 项目历程
 
-整个项目的开发历程（按照时间线）：
-
-- `nlbn（Nice Library Bring now）`
-  - 现已停止维护
-- `npnp（Normalize Pin Net Pad）`
-  - 会持续维护（与 `seex` 互为姐妹项目）
-- `seex（seek and Export）`
-  - 会持续维护（与 `npnp` 互为姐妹项目）
+<div align="center">
+  <img src="imgs/family.png" alt="npnp/seex 家族树：nlbn 已停止维护，npnp 与 seex 仍在维护" width="900"/>
+</div>
 
 部分吐槽：
 

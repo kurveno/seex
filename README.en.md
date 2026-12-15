@@ -127,14 +127,9 @@
 
 ## 📖 Project History
 
-The project history, in chronological order:
-
-- `nlbn` (Nice Library Bring Now)
-  - no longer maintained
-- `npnp` (Normalize Pin Net Pad)
-  - still maintained (a sister project of `seex`)
-- `seex` (Seek and Export)
-  - still maintained (a sister project of `npnp`)
+<div align="center">
+  <img src="imgs/family.png" alt="npnp/seex family tree: nlbn is retired, npnp and seex are still maintained" width="900"/>
+</div>
 
 A little grumbling:
 
