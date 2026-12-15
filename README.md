@@ -19,7 +19,7 @@
 ## ✨ 功能特性 && 🔄 工作流
 
 <div align="center">
-  <img src="imgs/workflow.png" alt="npnp/seex 工作流：立创商城编号 → seex / npnp → KiCad、Altium、Cadence" width="900"/>
+  <img src="imgs/workflow-zh.svg" alt="npnp/seex 工作流：立创商城编号 → seex / npnp → KiCad、Altium、Cadence" width="900"/>
 </div>
 
 ## 📸 界面预览
@@ -112,12 +112,9 @@
 
 ## 🖥️ 支持的 EDA 版本
 
-> [!NOTE]
-> 这些版本仅为目前所知，不排除 `seex` 支持更多的版本。如果您无法在更低版本的 `EDA` 软件中打开 `seex` 导出的库，可以在 `issue` 里提出，会考虑适配。
-
-- `KiCad 9.0` ~ `Latest`
-- `Altium Designer 23.x` ~ `Latest`
-- `Cadence SPB 25.1` ~ `26.1`（OrCAD X Capture / Allegro X），需要可用的 `Allegro` 产品许可
+<div align="center">
+  <img src="imgs/versions-zh.svg" alt="支持的 EDA 版本：KiCad 9.0 ~ Latest、Altium Designer 23.x ~ Latest、Cadence SPB 25.1 ~ 26.1" width="900"/>
+</div>
 
 ### 基本流程
 
@@ -128,27 +125,24 @@
 ## 📖 项目历程
 
 <div align="center">
-  <img src="imgs/family.png" alt="npnp/seex 家族树：nlbn 已停止维护，npnp 与 seex 仍在维护" width="900"/>
+  <img src="imgs/family-zh.svg" alt="npnp/seex 家族树：nlbn 已停止维护，npnp 与 seex 仍在维护" width="900"/>
 </div>
 
 部分吐槽：
 
-- 此项目还未发布之时，市面上几乎没有此类工具，不知为何最近多了许多相似的项目，这是一件好事，起码大家都有事做。但是这样一个工具实在不值得换一换皮就拿到某平台进行售卖，真的太没品了。基础工具存在的意义就是让每个开发者都能使用，而不是开动脑筋搞经济，真的太没品了。🤣
+<div align="center">
+  <img src="imgs/grumble-zh.svg" alt="一点小吐槽：市面上多了许多“相似”项目，但换皮售卖基础工具真的太没品了" width="900"/>
+</div>
 
 ## 🧩 姐妹项目
 
-- [npnp](https://github.com/kurveno/npnp) 是 `seex` 的 `cli` 版本，更适合 `AI`/`Agent` 直接调用。
-  - 你甚至可以让 `AI` 帮你分析某个工程，然后调用 `npnp` 导出所需要的元件。这样就不必再手动搜索挑选器件，只需要核验把关即可。
-  - 如果你有待导出元件的客编号，那就更好了，直接喂给 `npnp` 导出即可。
-  - 你也可以将 `npnp` 作为 `CI` 工具。
+- [npnp](https://github.com/kurveno/npnp) — `seex` 的 `cli` 版本，`AI`/`Agent`/`CI` 可直接调用。
 
 ## 🤝 贡献
 
-- 具有软件设计经验，能持续维护软件。
-- 审美在线，非常期待得到您的宝贵建议。
-- “设计师”可以帮助我们重新设计软件的图标，界面 Layout 等。
-- 如果你的 `Token` 花不完，同时也对本项目感兴趣，大可进行尝试，本项目不排斥使用 `AI`，只需确保提交 `PR` 的时候，所有作者为物理世界存在的活人即可。
-- 并不一定需要贡献代码，所有能帮助 `seex` 和 `npnp` 变得更好用的建议都会被考虑，并会在文末致谢。
+<div align="center">
+  <img src="imgs/contributing-zh.svg" alt="你可以来帮忙：设计师、维护者、Token 花不完、每个人；提交 PR 的作者必须是现实存在的活人" width="900"/>
+</div>
 
 ## 🙏 致谢
 

@@ -19,7 +19,7 @@
 ## ✨ Features && 🔄 Workflow
 
 <div align="center">
-  <img src="imgs/workflow.png" alt="npnp/seex workflow: LCSC part numbers → seex / npnp → KiCad, Altium, Cadence" width="900"/>
+  <img src="imgs/workflow.svg" alt="npnp/seex workflow: LCSC part numbers → seex / npnp → KiCad, Altium, Cadence" width="900"/>
 </div>
 
 ## 📸 Screenshots
@@ -112,12 +112,9 @@
 
 ## 🖥️ Supported EDA Versions
 
-> [!NOTE]
-> These are only the versions known so far; SeEx may well support more. If a library exported by `seex` cannot be opened in an older `EDA` release, please open an `issue` and compatibility will be considered.
-
-- `KiCad 9.0` ~ `Latest`
-- `Altium Designer 23.x` ~ `Latest`
-- `Cadence SPB 25.1` ~ `26.1` (OrCAD X Capture / Allegro X); a licensed `Allegro` product is required
+<div align="center">
+  <img src="imgs/versions.svg" alt="Supported EDA versions: KiCad 9.0 ~ Latest, Altium Designer 23.x ~ Latest, Cadence SPB 25.1 ~ 26.1" width="900"/>
+</div>
 
 ### Basic flow
 
@@ -128,27 +125,24 @@
 ## 📖 Project History
 
 <div align="center">
-  <img src="imgs/family.png" alt="npnp/seex family tree: nlbn is retired, npnp and seex are still maintained" width="900"/>
+  <img src="imgs/family.svg" alt="npnp/seex family tree: nlbn is retired, npnp and seex are still maintained" width="900"/>
 </div>
 
 A little grumbling:
 
-- When this project had not been released yet there was almost nothing like it on the market; for some reason there are many similar projects lately, which is a good thing — at least everyone has something to do. But a tool like this really is not worth reskinning and putting up for sale on some platform; that is genuinely tasteless. The point of a basic tool is that every developer can use it, not to get clever about making money. Really tasteless. 🤣
+<div align="center">
+  <img src="imgs/grumble.svg" alt="A little grumbling: many “similar” projects appeared lately, but reskinning a basic tool for sale is tasteless" width="900"/>
+</div>
 
 ## 🧩 Sister Project
 
-- [npnp](https://github.com/kurveno/npnp) is the `cli` version of `seex`, and is better suited to being called directly by `AI`/agents.
-  - You can even have `AI` analyse a project for you, and then call `npnp` to export the components it needs. That way you no longer have to search and pick parts by hand — you only have to verify the result.
-  - If you already have the part numbers to export, even better: feed them straight to `npnp`.
-  - You can also use `npnp` as a `CI` tool.
+- [npnp](https://github.com/kurveno/npnp) — the `cli` version of `seex`, built to be called directly by `AI`/agents/`CI`.
 
 ## 🤝 Contributing
 
-- Has software design experience and can help maintain the software over time.
-- Has good taste; your suggestions would be very welcome.
-- "Designers" who can help redesign the software's icon, the interface layout, and so on.
-- If you have tokens to spare and are interested in this project, feel free to give it a go: the project does not reject `AI`, it only asks that every author on a submitted `PR` is a real living person.
-- Contributing code is not required — every suggestion that makes `seex` and `npnp` better will be considered, and will be thanked at the end of this file.
+<div align="center">
+  <img src="imgs/contributing.svg" alt="You can help: designers, maintainers, token-rich, everyone; PR authors must be real living humans" width="900"/>
+</div>
 
 ## 🙏 Acknowledgements
 

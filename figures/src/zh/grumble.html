@@ -1,0 +1,219 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1600px; height: 840px; overflow: hidden; }
+  body {
+    background: #ffffff;
+    font-family: "MiSans", "Microsoft YaHei", "Segoe UI Emoji", sans-serif;
+    color: #163b52; position: relative;
+  }
+  .emoji { font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif; }
+  .glow {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(700px 420px at 10% 8%, rgba(242,107,56,0.07), transparent 70%),
+      radial-gradient(700px 420px at 90% 92%, rgba(22,59,82,0.06), transparent 70%);
+  }
+  header { position: absolute; left: 72px; top: 44px; display: flex; align-items: center; gap: 22px; }
+  header svg { width: 84px; height: 84px; }
+  h1 { font-size: 70px; font-weight: 700; letter-spacing: 0.5px; color: #163b52; line-height: 1.05; }
+  h1 span { color: #f26b38; }
+  .subtitle { margin-top: 8px; font-size: 29px; font-weight: 700; color: #6b7c8a; letter-spacing: 0.3px; }
+
+  .main { position: absolute; left: 72px; right: 72px; top: 196px; height: 512px; display: flex; justify-content: space-between; }
+  .panel {
+    position: relative; width: 464px; height: 512px;
+    background: #fffdfb; border: 3px solid #163b52; border-radius: 26px;
+    box-shadow: 7px 7px 0 rgba(22, 59, 82, 0.72);
+    overflow: hidden;
+  }
+  .cap {
+    position: absolute; left: 16px; top: 14px; z-index: 5;
+    background: #fff3c4; border: 2.5px solid #163b52; border-radius: 12px;
+    padding: 8px 14px; font-size: 24px; font-weight: 700; color: #163b52;
+    box-shadow: 3px 3px 0 rgba(22, 59, 82, 0.5); transform: rotate(-1.2deg);
+  }
+  .cap.r { transform: rotate(1deg); }
+  .bub {
+    position: absolute; z-index: 6;
+    background: #ffffff; border: 2.5px solid #163b52; border-radius: 16px;
+    padding: 8px 13px; font-size: 23px; font-weight: 700; color: #163b52;
+    white-space: nowrap; box-shadow: 3px 3px 0 rgba(22, 59, 82, 0.45);
+  }
+  .bub:after {
+    content: ""; position: absolute; width: 16px; height: 16px; background: #ffffff;
+    border-right: 2.5px solid #163b52; border-bottom: 2.5px solid #163b52; transform: rotate(45deg);
+  }
+
+  /* panel 1 */
+  .p1 svg.scene { position: absolute; left: 0; top: 0; width: 464px; height: 512px; }
+  .p1 .bub { right: 18px; top: 62px; transform: rotate(2deg); }
+  .p1 .bub:after { left: 36px; bottom: -11px; }
+
+  /* panel 2 */
+  .grid {
+    position: absolute; left: 26px; right: 26px; top: 72px;
+    display: flex; flex-wrap: wrap; gap: 14px 15px; justify-content: center;
+  }
+  .clone { width: 118px; text-align: center; }
+  .clone .ico {
+    width: 92px; height: 92px; margin: 0 auto 5px; border-radius: 24px;
+    display: flex; align-items: center; justify-content: center;
+    border: 2.5px solid rgba(22,59,82,0.55);
+    box-shadow: 0 5px 10px rgba(22,59,82,0.12);
+  }
+  .clone .ico svg { width: 58px; height: 58px; }
+  .clone .tag { font-size: 18px; font-weight: 700; color: #5b6f7e; letter-spacing: 0.2px; white-space: nowrap; }
+  .p2 .me { position: absolute; left: 20px; bottom: 14px; width: 96px; height: 96px; }
+  .p2 .me svg { width: 96px; height: 96px; }
+  .p2 .bub { left: 118px; bottom: 30px; transform: rotate(-1.5deg); }
+  .p2 .bub:after { left: 26px; bottom: -11px; transform: rotate(135deg); }
+
+  /* panel 3 */
+  .p3 svg.art { position: absolute; left: 0; top: 0; width: 464px; height: 512px; }
+  .stamp {
+    position: absolute; right: 26px; bottom: 96px; z-index: 7;
+    border: 5px solid #c2405a; color: #c2405a; border-radius: 12px;
+    padding: 4px 12px; font-size: 35px; font-weight: 800; letter-spacing: 2px;
+    text-transform: uppercase; transform: rotate(-12deg); background: rgba(255,255,255,0.75);
+  }
+  .p3 .bub { left: 18px; right: 18px; bottom: 14px; transform: rotate(1.2deg); white-space: normal; text-align: center; font-size: 22px; padding: 8px 12px; }
+  .p3 .bub:after { left: 30px; bottom: -11px; transform: rotate(135deg); }
+
+  footer { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; }
+  footer .line { font-size: 29px; font-weight: 700; color: #163b52; }
+  footer .line b { color: #f26b38; }
+  footer .joke { margin-top: 5px; font-size: 24px; font-style: italic; color: #b08a6c; }
+  .stamp { font-size: 39px; letter-spacing: 6px; padding: 4px 14px; }
+  .cap, .bub, .tag { letter-spacing: 0.5px; }
+  footer .line { font-size: 30px; }
+
+
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @page { size: 1600px 840px; margin: 0; }
+body { font-weight: 600; }
+.emoji svg, svg.em { width: 1em; height: 1em; display: inline-block; vertical-align: -0.14em; overflow: visible; }
+</style>
+</head>
+<body>
+  <div class="glow"></div>
+
+  <header>
+    <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="512" cy="512" r="450" fill="none" stroke="#163b52" stroke-width="100"/>
+      <path d="M512,217.44v589.11M512,806.56l-259.5-259.5M512,806.56l259.5-259.5"
+            fill="none" stroke="#f26b38" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>一点小<span>吐槽</span></h1>
+      <div class="subtitle">每个有用的小工具，都会经历这三格漫画</div>
+    </div>
+  </header>
+
+  <div class="main">
+    <!-- 1: before -->
+    <div class="panel p1">
+      <div class="cap">早期：市面上几乎没有此类工具</div>
+      <svg class="scene" viewBox="0 0 464 512" xmlns="http://www.w3.org/2000/svg">
+        <path d="M0 370 Q 110 336 235 362 T 464 352 L 464 512 L 0 512 Z" fill="#fdf1e4"/>
+        <path d="M0 396 Q 140 372 280 392 T 464 382 L 464 512 L 0 512 Z" fill="#fbe6d2"/>
+        <!-- little cactus -->
+        <g stroke="#7fb69a" stroke-width="14" stroke-linecap="round" fill="none">
+          <path d="M392 350 V 246"/>
+          <path d="M392 300 H 362 V 272"/>
+          <path d="M392 320 H 422 V 292"/>
+        </g>
+        <!-- tumbleweed -->
+        <g fill="none" stroke="#c9a27a" stroke-width="4">
+          <circle cx="110" cy="350" r="40" fill="#f6e7d5"/>
+          <path d="M78 336 C 96 312 132 318 128 344 C 124 370 86 372 82 348"/>
+          <path d="M92 378 C 112 396 146 384 138 358 C 132 338 108 334 96 352"/>
+          <path d="M74 330 C 100 318 140 326 122 352 C 110 370 82 372 66 360"/>
+          <path d="M142 338 l 22 -8 M 146 352 l 24 2 M 138 366 l 18 12" stroke-width="3.5" stroke="#d9bda3" stroke-linecap="round"/>
+        </g>
+        <!-- seex mascot looking around -->
+        <g>
+          <line x1="250" y1="418" x2="250" y2="452" stroke="#163b52" stroke-width="7" stroke-linecap="round"/>
+          <line x1="206" y1="488" x2="294" y2="488" stroke="#163b52" stroke-width="7" stroke-linecap="round"/>
+          <circle cx="250" cy="380" r="64" fill="#ffffff" stroke="#163b52" stroke-width="14"/>
+          <path d="M250 338 V 420 M250 420 L 208 386 M250 420 L 292 386" fill="none" stroke="#f26b38" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- waving arm -->
+          <path d="M300 360 C 330 336 342 316 336 292" fill="none" stroke="#163b52" stroke-width="7" stroke-linecap="round"/>
+          <circle cx="336" cy="288" r="9" fill="#ffffff" stroke="#163b52" stroke-width="5"/>
+          <path d="M318 300 l 26 -6 M 322 314 l 26 4" stroke="#b8c6d2" stroke-width="4" stroke-linecap="round"/>
+        </g>
+        <g fill="#d9bda3">
+          <circle cx="176" cy="400" r="4"/><circle cx="188" cy="414" r="3"/><circle cx="60" cy="398" r="3"/>
+        </g>
+      </svg>
+      <div class="bub">有人吗？…没有？<span class="emoji"><svg class="em" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="18" cy="18" r="16.2" fill="#FFD23F" stroke="#E0A100" stroke-width="1.6"/><circle cx="12.2" cy="15.6" r="2.2" fill="#3B2B1A"/><circle cx="23.8" cy="15.6" r="2.2" fill="#3B2B1A"/></svg></span></div>
+    </div>
+
+    <!-- 2: lately -->
+    <div class="panel p2">
+      <div class="cap r">最近：突然多了许多“相似”项目！</div>
+      <div class="grid">
+        <div class="clone"><div class="ico" style="background:#dbeafe"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#3b82f6" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#2563eb" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">只是换了蓝色</div></div>
+        <div class="clone"><div class="ico" style="background:#dcfce7"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#22c55e" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#16a34a" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">新皮肤</div></div>
+        <div class="clone"><div class="ico" style="background:#f3e8ff"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#a855f7" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#9333ea" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">我也来！</div></div>
+        <div class="clone"><div class="ico" style="background:#fef9c3"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#eab308" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#ca8a04" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">差不多啦</div></div>
+        <div class="clone"><div class="ico" style="background:#ffe4e6"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#f43f5e" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#e11d48" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">换皮 #7</div></div>
+        <div class="clone"><div class="ico" style="background:#ccfbf1"><svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#14b8a6" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#0d9488" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="tag">又一个</div></div>
+      </div>
+      <div class="me">
+        <svg viewBox="0 0 1024 1024"><circle cx="512" cy="512" r="450" fill="none" stroke="#163b52" stroke-width="100"/><path d="M512,217v589M512,806L252,546M512,806l260-260" fill="none" stroke="#f26b38" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="bub">等等… 你们好眼熟 <span class="emoji"><svg class="em" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="18" cy="18" r="16.2" fill="#FFD23F" stroke="#E0A100" stroke-width="1.6"/><path d="M9.6 14.8 Q12 12.4 14.4 14.8 M21.6 14.8 Q24 12.4 26.4 14.8" fill="none" stroke="#3B2B1A" stroke-width="2.3" stroke-linecap="round"/><path d="M11 22.6 Q18 31.4 25 22.6 Z" fill="#3B2B1A"/><path d="M29 6.4 C31 9.6 32.2 11.4 32.2 13 C32.2 15 30.7 16.2 29 16.2 C27.3 16.2 25.8 15 25.8 13 C25.8 11.4 27 9.6 29 6.4 Z" fill="#4FA8E8" stroke="#2E86C8" stroke-width="0.9"/></svg></span></div>
+    </div>
+
+    <!-- 3: reskin & sell -->
+    <div class="panel p3">
+      <div class="cap">…但换个皮就拿去卖？！</div>
+      <svg class="art" viewBox="0 0 464 512" xmlns="http://www.w3.org/2000/svg">
+        <!-- a clone being rolled over with fresh paint -->
+        <g>
+          <rect x="150" y="150" width="180" height="180" rx="40" fill="#dbeafe" stroke="#163b52" stroke-width="7"/>
+          <path d="M240 316 V 180 M240 316 L 176 252 M240 316 L 304 252" fill="none" stroke="#3b82f6" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- paint stroke -->
+          <path d="M 92 172 H 172" stroke="#f26b38" stroke-width="34" stroke-linecap="round" opacity="0.92"/>
+          <!-- roller -->
+          <g transform="rotate(-24 120 172)">
+            <rect x="70" y="150" width="110" height="44" rx="20" fill="#f26b38" stroke="#163b52" stroke-width="7"/>
+            <path d="M 124 194 V 240 H 90" fill="none" stroke="#163b52" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="70" y="232" width="34" height="18" rx="8" fill="#163b52"/>
+          </g>
+          <!-- price tag -->
+          <g transform="rotate(13 330 236)">
+            <path d="M 300 200 L 372 200 L 392 226 L 372 252 L 300 252 Z" fill="#fff3c4" stroke="#163b52" stroke-width="6" stroke-linejoin="round"/>
+            <circle cx="310" cy="226" r="6" fill="#163b52"/>
+            <text x="352" y="236" text-anchor="middle" font-family="MiSans, Arial" font-size="34" font-weight="700" fill="#c2405a">$$$</text>
+            <path d="M 290 226 C 270 210 274 246 290 226" fill="none" stroke="#163b52" stroke-width="5" stroke-linecap="round"/>
+          </g>
+          <!-- big thumbs down -->
+          <g>
+            <circle cx="372" cy="360" r="54" fill="#ffe0e4" stroke="#c2405a" stroke-width="6"/>
+            <svg x="330" y="330" width="84" height="84" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg"><path d="M13 8 H27.2 V19 H22.4 L20.3 30.3 C20 31.5 18.9 32.1 17.8 31.7 C16.9 31.3 16.5 30.2 16.7 29.2 L17.9 19 H10.4 C8.2 19 6.8 17.3 7.2 15.2 L8.2 9.4 C8.4 8.5 9.2 8 10.1 8 Z" fill="#FFD23F" stroke="#E0A100" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 8 V19" stroke="#E0A100" stroke-width="1.4"/></svg>
+          </g>
+          <!-- little angry face on the clone -->
+          <g stroke="#163b52" stroke-width="6" stroke-linecap="round" fill="none">
+            <path d="M 196 210 l 26 12 M 284 210 l -26 12"/>
+            <path d="M 214 258 q 26 -18 52 0"/>
+          </g>
+        </g>
+        <!-- unhappy wave -->
+        <path d="M 30 300 q 24 -12 48 0 q 24 -12 48 0" fill="none" stroke="#c8d4de" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <div class="stamp">没品</div>
+      <div class="bub">基础工具是让每个开发者都能用，不是拿来搞钱的 <span class="emoji"><svg class="em" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g transform="rotate(-10 18 18)"><circle cx="18" cy="18" r="16.2" fill="#FFD23F" stroke="#E0A100" stroke-width="1.6"/><path d="M7.8 13.4 L12.4 16 L7.8 18.6 M28.2 13.4 L23.6 16 L28.2 18.6" fill="none" stroke="#3B2B1A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M9.6 20.6 Q18 33.6 26.4 20.6 Z" fill="#3B2B1A"/><path d="M4.2 13 C2.6 14 2.4 16.4 3.6 17.8 C4.6 19 5.2 18.6 4.8 16.6 Z" fill="#4FA8E8"/><path d="M31.8 13 C33.4 14 33.6 16.4 32.4 17.8 C31.4 19 30.8 18.6 31.2 16.6 Z" fill="#4FA8E8"/></g></svg></span></div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="line">基础工具存在的意义：<b>让每个开发者都能用</b> — 而不是变着法儿搞经济。 <span class="emoji"><svg class="em" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M18 31 C8 23.5 4 18.6 4 13.6 C4 9.3 7.3 6.5 11 6.5 C13.7 6.5 16.4 8 18 10.6 C19.6 8 22.3 6.5 25 6.5 C28.7 6.5 32 9.3 32 13.6 C32 18.6 28 23.5 18 31 Z" fill="#E63950" stroke="#C2283E" stroke-width="1.2"/></svg></span></div>
+    <div class="joke">尊重手艺，分享工具。<span class="emoji"><svg class="em" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="18" cy="18" r="16.2" fill="#FFD23F" stroke="#E0A100" stroke-width="1.6"/><circle cx="12.2" cy="15.6" r="2.2" fill="#3B2B1A"/><path d="M20.6 16 Q23.6 13 26.8 16" fill="none" stroke="#3B2B1A" stroke-width="2.6" stroke-linecap="round"/><path d="M10.8 22 Q18 29 25.2 22" fill="none" stroke="#3B2B1A" stroke-width="2.4" stroke-linecap="round"/></svg></span></div>
+  </footer>
+</body>
+</html>
