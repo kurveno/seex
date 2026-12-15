@@ -33,10 +33,6 @@
     <td><img src="imgs/seex_layout/en/2.png" width="600" /></td>
     <td><img src="imgs/seex_layout/en/3.png" width="600" /></td>
   </tr>
-  <tr>
-    <td><img src="imgs/seex_layout/en/4.png" width="600" /></td>
-    <td><img src="imgs/seex_layout/en/5.png" width="600" /></td>
-  </tr>
 </table>
 
 </details>
