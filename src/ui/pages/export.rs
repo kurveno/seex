@@ -361,9 +361,10 @@ impl SeexUi {
                 let error_prefix: SharedString =
                     locale::t("Folder not found: ", "目录不存在：").into();
                 metric_row = metric_row.child(components::hint(
-                    components::small_button(
+                    components::button(
                         "open-export-folder",
-                        locale::t("Open folder", "打开输出目录"),
+                        locale::t("Open folder ↗", "打开输出目录 ↗"),
+                        true,
                         cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                             if let Err(err) = open_folder(&path) {
                                 this.show_toast_error(format!("{error_prefix}{err}"));
@@ -380,6 +381,19 @@ impl SeexUi {
                 ));
             }
             body = body.child(metric_row);
+            if !output_path.trim().is_empty() {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .font(crate::ui::fonts::display_font())
+                        .text_size(px(BODY))
+                        .text_color(theme::primary())
+                        .child(locale::t(
+                            "Export finished — click “Open folder ↗” to see the exported files.",
+                            "导出结束 —— 点击“打开输出目录 ↗”查看导出的文件。",
+                        )),
+                );
+            }
         }
 
         if let Some(reason) = result.as_deref().and_then(failure_reason) {
