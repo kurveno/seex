@@ -5,7 +5,7 @@
 <h1 align="center">seex</h1>
 
 <p align="center">
-  <b>批量导出立创商城元件为 Altium Designer / KiCad / Cadence 可用格式的桌面工具</b>
+  <b>复制立创商城编号，批量导出可直接使用的 Altium Designer、KiCad、Cadence 库</b>
 </p>
 
 <div align="center">
