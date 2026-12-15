@@ -37,7 +37,6 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Monitor,
-    Libraries,
     Export,
     More,
     Font,
@@ -259,7 +258,6 @@ pub struct SeexUi {
     pub show_matched: bool,
     pub clear_confirm: bool,
     last_theme_check: Instant,
-    pub library_state: Arc<Mutex<crate::ui::pages::libraries::LibraryState>>,
     pub update_state: Arc<Mutex<UpdateState>>,
     /// When the next background update check falls due.
     next_update_check: Instant,
@@ -595,7 +593,6 @@ impl SeexUi {
             show_matched: true,
             clear_confirm: false,
             last_theme_check: Instant::now(),
-            library_state: Default::default(),
             update_state: Arc::new(Mutex::new(UpdateState::default())),
             next_update_check: Instant::now() + UPDATE_CHECK_DELAY,
             show_donate: config.show_donate,
@@ -1506,7 +1503,6 @@ impl SeexUi {
                         locale::t("Language & Font", "语言与字体"),
                         cx,
                     ))
-                    .child(self.nav_item(Page::Libraries, locale::t("Libraries", "库管理"), cx))
                     .child(self.nav_item(Page::More, locale::t("More", "更多"), cx)),
             )
             .child(self.pin_toggle(cx))
@@ -1589,7 +1585,6 @@ impl SeexUi {
     fn central(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
             Page::Monitor => self.monitor_page(window, cx),
-            Page::Libraries => self.libraries_page(cx),
             Page::Export => self.export_page(window, cx),
             Page::More => self.more_page(cx),
             Page::Font => self.font_page(window, cx),
