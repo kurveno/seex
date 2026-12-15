@@ -5,7 +5,7 @@
 <h1 align="center">seex</h1>
 
 <p align="center">
-  <b>Copy LCSC part numbers and export ready-to-use Altium Designer, KiCad and Cadence libraries in bulk</b>
+  <b>Batch-export LCSC components into ready-to-use Altium Designer, KiCad and Cadence libraries</b>
 </p>
 
 <div align="center">
