@@ -17,25 +17,7 @@ const BODY: f32 = 20.0;
 const PRESETS: [(&str, &str, &str); 6] = theme::PRESETS;
 
 impl SeexUi {
-    pub(crate) fn more_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let columns = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .gap(px(18.0))
-            .child(div().flex_1().child(self.preferences_panel(cx)))
-            .child(div().flex_1().child(self.updates_panel(cx)));
-
-        let mut page = div().flex().flex_col().w_full().child(columns);
-
-        if self.show_donate {
-            page = page.child(div().h(px(12.0))).child(self.donation_row());
-        }
-
-        page.into_any_element()
-    }
-
-    fn preferences_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn preferences_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = div().flex().flex_col().w_full().gap(px(12.0));
         for row in PRESETS.chunks(3) {
             let mut line = div().flex().flex_row().w_full().gap(px(12.0));
@@ -88,6 +70,16 @@ impl SeexUi {
                         .child(div().flex_1().child(grid)),
                 )
                 .child(components::selectable(
+                    "toggle-pin",
+                    locale::t("Keep window on top", "窗口置顶"),
+                    self.pin_on_top,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.pin_on_top = !this.pin_on_top;
+                        crate::ui::app::set_always_on_top(this.pin_on_top);
+                        cx.notify();
+                    }),
+                ))
+                .child(components::selectable(
                     "toggle-donate",
                     locale::t("Show the donation code", "显示赞助二维码"),
                     self.show_donate,
@@ -101,7 +93,7 @@ impl SeexUi {
         .into_any_element()
     }
 
-    fn updates_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn updates_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let update = self
             .update_state
             .lock()
@@ -268,7 +260,7 @@ impl SeexUi {
 
     /// The donation code, centred under the panels at a fixed height. One image
     /// carries both payment apps, so there is nothing to lay out side by side.
-    fn donation_row(&self) -> AnyElement {
+    pub(crate) fn donation_row(&self) -> AnyElement {
         const HEIGHT: f32 = 320.0;
         div()
             .flex()

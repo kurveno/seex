@@ -58,8 +58,6 @@ pub fn detect_dark_mode() -> bool {
 /// printed on.
 struct ComicTheme {
     id: &'static str,
-    en: &'static str,
-    zh: &'static str,
     primary: [u8; 3],
     accent: [u8; 3],
     paper: [u8; 3],
@@ -68,48 +66,36 @@ struct ComicTheme {
 const THEMES: [ComicTheme; 6] = [
     ComicTheme {
         id: "pink",
-        en: "Pink",
-        zh: "粉红",
         primary: [240, 74, 134],
         accent: [255, 210, 63],
         paper: [253, 241, 225],
     },
     ComicTheme {
         id: "crimson",
-        en: "Crimson",
-        zh: "绯红",
         primary: [217, 62, 84],
         accent: [255, 207, 112],
         paper: [253, 240, 230],
     },
     ComicTheme {
         id: "royal",
-        en: "Royal",
-        zh: "皇家",
         primary: [45, 95, 214],
         accent: [245, 191, 60],
         paper: [253, 244, 224],
     },
     ComicTheme {
         id: "sunset",
-        en: "Sunset",
-        zh: "日落",
         primary: [242, 107, 58],
         accent: [255, 210, 63],
         paper: [253, 240, 228],
     },
     ComicTheme {
         id: "mauve",
-        en: "Mauve",
-        zh: "藕紫",
         primary: [154, 90, 134],
         accent: [232, 197, 122],
         paper: [251, 242, 234],
     },
     ComicTheme {
         id: "neon",
-        en: "Neon",
-        zh: "霓虹",
         primary: [124, 77, 255],
         accent: [79, 216, 238],
         paper: [246, 240, 251],
@@ -208,10 +194,6 @@ pub fn accent() -> Rgba {
 pub fn primary() -> Rgba {
     let color = current_theme().primary;
     rgb8(color[0], color[1], color[2])
-}
-
-pub fn theme_tint() -> Rgba {
-    card()
 }
 
 pub fn app_bg() -> Rgba {

@@ -38,8 +38,7 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 pub enum Page {
     Monitor,
     Export,
-    More,
-    Font,
+    Settings,
 }
 
 /// Every text box the pages own, created the first time a page asks for it.
@@ -248,6 +247,13 @@ pub struct SeexUi {
     pub donation_aspect: f32,
     pub page: Page,
     pub pin_on_top: bool,
+    /// Collect page: manual-import box, BOM path/language settings and the
+    /// clipboard history drawer, each collapsed until its toggle is clicked.
+    pub show_manual_import: bool,
+    pub show_bom_settings: bool,
+    pub show_history: bool,
+    /// Export page: the advanced settings (colours, toggles, Cadence paths).
+    pub show_advanced: bool,
     /// Set while the comic title bar has the pointer pressed, so the first
     /// motion turns into a window drag.
     title_drag: bool,
@@ -588,6 +594,10 @@ impl SeexUi {
             donation_aspect,
             page: Page::Monitor,
             pin_on_top: false,
+            show_manual_import: false,
+            show_bom_settings: false,
+            show_history: false,
+            show_advanced: false,
             title_drag: false,
             window_region: None,
             show_matched: true,
@@ -1496,17 +1506,10 @@ impl SeexUi {
                     .flex_1()
                     .min_w(px(0.0))
                     .overflow_x_scroll()
-                    .child(self.nav_item(Page::Monitor, locale::t("Monitor", "监听"), cx))
+                    .child(self.nav_item(Page::Monitor, locale::t("Collect", "收集"), cx))
                     .child(self.nav_item(Page::Export, locale::t("Export", "导出"), cx))
-                    .child(self.nav_item(
-                        Page::Font,
-                        locale::t("Language & Font", "语言与字体"),
-                        cx,
-                    ))
-                    .child(self.nav_item(Page::More, locale::t("More", "更多"), cx)),
+                    .child(self.nav_item(Page::Settings, locale::t("Settings", "设置"), cx)),
             )
-            .child(self.pin_toggle(cx))
-            .child(self.monitoring_label(cx))
     }
 
     fn nav_item(&mut self, page: Page, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
@@ -1523,71 +1526,11 @@ impl SeexUi {
         .into_any_element()
     }
 
-    fn pin_toggle(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        components::hint(
-            components::top_bar_button(
-                "pin-toggle",
-                82.0,
-                locale::t("PIN", "置顶"),
-                self.pin_on_top,
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.pin_on_top = !this.pin_on_top;
-                    set_always_on_top(this.pin_on_top);
-                    cx.notify();
-                }),
-            ),
-            locale::t("Keep window on top", "窗口置顶"),
-            HintArea::StatusBar,
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn monitoring_label(&self, cx: &mut Context<Self>) -> AnyElement {
-        let monitoring = self
-            .state
-            .lock()
-            .map(|state| state.monitoring)
-            .unwrap_or(false);
-        let (label, color) = if monitoring {
-            (locale::t("● Listening", "● 监听中"), theme::success())
-        } else {
-            (locale::t("● Paused", "● 已暂停"), theme::danger())
-        };
-        div()
-            .id("monitoring-toggle")
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .px(px(12.0))
-            .py(px(5.0))
-            .rounded(px(14.0))
-            .bg(theme::chip_bg(color))
-            .border(px(theme::BORDER_SM))
-            .border_color(theme::border())
-            .shadow(theme::shadow_sm())
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::widget_hover_bg()))
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                if let Ok(mut state) = this.state.lock() {
-                    let enabled = !state.monitoring;
-                    state.set_monitoring(enabled);
-                }
-                cx.notify();
-            }))
-            .font(fonts::display_font())
-            .text_size(px(theme::scaled_font(24.0)))
-            .text_color(theme::text_color())
-            .child(label)
-            .into_any_element()
-    }
-
     fn central(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = match self.page {
             Page::Monitor => self.monitor_page(window, cx),
             Page::Export => self.export_page(window, cx),
-            Page::More => self.more_page(cx),
-            Page::Font => self.font_page(window, cx),
+            Page::Settings => self.settings_page(window, cx),
         };
 
         // A flex column, not the block default: a page that fills the space it
@@ -1619,66 +1562,20 @@ impl SeexUi {
             )
     }
 
-    fn status_bar(&self, window: &Window) -> impl IntoElement {
-        let counts = self
+    fn status_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (monitoring, matched, history) = self
             .state
             .lock()
-            .map(|state| {
-                format!(
-                    "{} {} | {} {}",
-                    locale::t("History:", "历史:"),
-                    state.history.len(),
-                    locale::t("Matched:", "匹配:"),
-                    state.matched.len()
-                )
-            })
-            .unwrap_or_default();
-
-        // The two ends are sized to their own text, so neither can be clipped,
-        // and they are kept the same width so the middle column still lands
-        // exactly on the window centre. The middle then takes all the room that
-        // is left, which is more than an equal third gave it.
-        //
-        // Sizing by a fixed third was the bug: a wider font or a narrower window
-        // pushed the copyright past its column, and right-aligning then clipped
-        // the start of the text — "yright (c) kurveno...".
-        const PADDING: f32 = 14.0;
-        const GAP: f32 = 16.0;
-        // What the middle column keeps when the two ends ask for everything: the
-        // notice is the point of the bar, so it never collapses to nothing.
-        const MIN_MIDDLE: f32 = 160.0;
-        const COPYRIGHT: &str = "Copyright (c) kurveno. All rights reserved.";
-        let font_size = px(theme::scaled_font(24.0));
-        let font = fonts::ui_font(self.font_latin.clone(), self.han_fallbacks.clone());
-        let text_width = |text: &str| {
-            let run = TextRun {
-                len: text.len(),
-                font: font.clone(),
-                color: theme::text_color().into(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            window
-                .text_system()
-                .shape_line(
-                    SharedString::from(text.to_string()),
-                    font_size,
-                    std::slice::from_ref(&run),
-                    None,
-                )
-                .width()
-                .as_f32()
+            .map(|state| (state.monitoring, state.matched.len(), state.history.len()))
+            .unwrap_or((false, 0, 0));
+        let (listen_label, listen_color) = if monitoring {
+            (locale::t("● Listening", "● 监听中"), theme::success())
+        } else {
+            (locale::t("● Paused", "● 已暂停"), theme::danger())
         };
-        // The ends share what the middle can spare, so a wide font or a narrow
-        // window cannot collapse the notice away.
-        let available =
-            (window.viewport_size().width.as_f32() - PADDING * 2.0 - GAP * 2.0).max(0.0);
-        let side = text_width(&counts)
-            .max(text_width(COPYRIGHT))
-            .ceil()
-            .min(((available - MIN_MIDDLE) / 2.0).max(64.0))
-            + 2.0;
+        const PADDING: f32 = 14.0;
+        const GAP: f32 = 14.0;
+        const COPYRIGHT: &str = "Copyright (c) kurveno. All rights reserved.";
 
         div()
             .flex()
@@ -1706,17 +1603,86 @@ impl SeexUi {
             .text_color(theme::text_color())
             .child(
                 div()
-                    .w(px(side))
+                    .flex()
+                    .flex_row()
+                    .items_center()
                     .flex_shrink_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(counts),
+                    .gap(px(8.0))
+                    // The listen state is a toggle anywhere it is shown.
+                    .child(
+                        div()
+                            .id("status-listen")
+                            .flex()
+                            .items_center()
+                            .px(px(10.0))
+                            .py(px(2.0))
+                            .rounded(px(12.0))
+                            .bg(theme::chip_bg(listen_color))
+                            .border(px(theme::BORDER_SM))
+                            .border_color(theme::border())
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::widget_hover_bg()))
+                            .font(fonts::display_font())
+                            .text_color(theme::text_color())
+                            .child(listen_label)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                if let Ok(mut state) = this.state.lock() {
+                                    let enabled = !state.monitoring;
+                                    state.set_monitoring(enabled);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("status-matched")
+                            .flex()
+                            .items_center()
+                            .px(px(10.0))
+                            .py(px(2.0))
+                            .rounded(px(12.0))
+                            .bg(theme::chip_bg(theme::primary()))
+                            .border(px(theme::BORDER_SM))
+                            .border_color(theme::border())
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::widget_hover_bg()))
+                            .child(match locale::lang() {
+                                Lang::En => format!("Matched {matched}"),
+                                Lang::Zh => format!("匹配 {matched}"),
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.page = Page::Monitor;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("status-history")
+                            .flex()
+                            .items_center()
+                            .px(px(10.0))
+                            .py(px(2.0))
+                            .rounded(px(12.0))
+                            .bg(theme::row_bg())
+                            .border(px(theme::BORDER_SM))
+                            .border_color(theme::border())
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme::widget_hover_bg()))
+                            .child(match locale::lang() {
+                                Lang::En => format!("History {history}"),
+                                Lang::Zh => format!("历史 {history}"),
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.page = Page::Monitor;
+                                this.show_history = true;
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
-                // Equal ends put this column on the window centre, so a notice
-                // always lands in the middle of the bar.
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1725,11 +1691,7 @@ impl SeexUi {
             )
             .child(
                 div()
-                    .w(px(side))
                     .flex_shrink_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .text_align(TextAlign::Right)
                     .text_color(theme::muted())
                     .child(COPYRIGHT),
             )
@@ -1844,7 +1806,7 @@ impl Render for SeexUi {
                     .child(self.title_bar(window, cx))
                     .child(self.top_bar(cx))
                     .child(self.central(window, cx))
-                    .child(self.status_bar(window)),
+                    .child(self.status_bar(window, cx)),
             );
 
         div().size_full().bg(transparent_black()).child(frame)

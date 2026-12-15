@@ -9,27 +9,19 @@
 use gpui::*;
 
 use crate::ui::app::{InputSlot, SeexUi};
+use crate::ui::components;
 use crate::ui::fonts::{self, FontSlot};
 use crate::ui::locale::{self, Lang};
-use crate::ui::{components, theme};
 
-const BODY: f32 = 20.0;
 const PICKER_HEIGHT: f32 = 260.0;
 
 impl SeexUi {
-    pub(crate) fn font_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(self.language_panel(window, cx))
-            .child(div().h(px(10.0)))
-            .child(self.fonts_panel(window, cx))
-            .into_any_element()
-    }
-
     /// The language switch, which used to sit in the top bar.
-    fn language_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn language_panel(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let current = locale::lang();
         components::section(
             div()
@@ -78,7 +70,11 @@ impl SeexUi {
         .into_any_element()
     }
 
-    fn fonts_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn fonts_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let search = self.input(InputSlot::FontSearch, window, cx);
         let query = search.read(cx).value().to_string();
 

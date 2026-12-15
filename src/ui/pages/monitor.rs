@@ -1,25 +1,23 @@
-//! The Monitor page: match modes, manual import, the export-file panel, the
-//! action row, and the matched list.
+//! The Collect page (`监听`): capture bar, clipboard history drawer, the
+//! matched-components list as the hero, and the collapsible manual import / BOM
+//! settings with the “next: export” action.
 //!
-//! Ported from `SeexApp::monitor_page` in `src/main.rs` with the same metrics:
-//! both panels sit at 267px, the matched list takes the height
-//! `list_height(ui, 0.24, 3, 54.0)` used to compute against a 900px window, and
-//! the columns are the same two-up split.
+//! The page is laid out for the normal workflow — copy LCSC part numbers from
+//! the store and watch them land in the list — so the list takes all the height
+//! the window gives it and the rare controls fold away until asked for.
 
 use gpui::*;
 use gpui_component::input::Textarea;
 
-use crate::ui::app::{FileDialogKind, InputSlot, ManualImportStatus, SeexUi};
-use crate::ui::{components, locale, theme};
+use crate::ui::app::{
+    FileDialogKind, InputSlot, ManualImportStatus, Page, SeexUi, copy_to_clipboard, first_line,
+};
+use crate::ui::{components, fonts, locale, theme};
 
-const MONITOR_PANEL_HEIGHT: f32 = 267.0;
-/// Five rows tall, the way the list reads best.
-const MATCHED_LIST_HEIGHT: f32 = 270.0;
 const BODY: f32 = 20.0;
-
-fn v_space(height: f32) -> impl IntoElement {
-    div().h(px(height))
-}
+const SMALL: f32 = 14.0;
+const HISTORY_LIST_HEIGHT: f32 = 170.0;
+const MANUAL_IMPORT_HEIGHT: f32 = 120.0;
 
 impl SeexUi {
     pub(crate) fn monitor_page(
@@ -27,30 +25,250 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
+        let mut page = div()
             .flex()
             .flex_col()
             .w_full()
-            .child(self.import_and_export_row(window, cx))
-            .child(v_space(10.0))
-            .child(self.monitor_actions(cx))
-            .child(v_space(10.0))
-            .child(self.matched_list(cx))
-            .into_any_element()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(10.0))
+            .child(self.capture_bar(cx));
+
+        if self.show_history {
+            page = page.child(self.history_panel(cx));
+        }
+        if self.show_manual_import {
+            page = page.child(self.manual_import_panel(window, cx));
+        }
+
+        page = page
+            .child(self.matched_panel(window, cx))
+            .child(self.collect_footer(cx));
+        page.into_any_element()
     }
 
-    fn import_and_export_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        div()
+    /// The state of the clipboard monitor, always visible at the top of the
+    /// collect flow, with its pause button and the history toggle.
+    fn capture_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let (monitoring, history) = self
+            .state
+            .lock()
+            .map(|state| (state.monitoring, state.history.len()))
+            .unwrap_or((false, 0));
+        let (label, color) = if monitoring {
+            (locale::t("● Listening", "● 监听中"), theme::success())
+        } else {
+            (locale::t("● Paused", "● 已暂停"), theme::danger())
+        };
+        components::section(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(12.0))
+                        .py(px(5.0))
+                        .rounded(px(14.0))
+                        .bg(theme::chip_bg(color))
+                        .border(px(theme::BORDER_SM))
+                        .border_color(theme::border())
+                        .font(fonts::display_font())
+                        .text_size(px(BODY))
+                        .text_color(theme::text_color())
+                        .child(label),
+                )
+                .child(components::button(
+                    "toggle-monitoring",
+                    if monitoring {
+                        locale::t("Pause", "暂停监听")
+                    } else {
+                        locale::t("Resume", "继续监听")
+                    },
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            let enabled = !state.monitoring;
+                            state.set_monitoring(enabled);
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child(locale::t(
+                            "Copy an LCSC part number and it lands in the list below.",
+                            "复制立创商城的器件编号，会自动进入下方的匹配列表。",
+                        )),
+                )
+                .child(components::button(
+                    "toggle-history",
+                    match locale::lang() {
+                        crate::ui::locale::Lang::En => {
+                            format!(
+                                "History ({history}) {}",
+                                if self.show_history { "▴" } else { "▾" }
+                            )
+                        }
+                        crate::ui::locale::Lang::Zh => {
+                            format!(
+                                "历史 ({history}) {}",
+                                if self.show_history { "▴" } else { "▾" }
+                            )
+                        }
+                    },
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.show_history = !this.show_history;
+                        cx.notify();
+                    }),
+                )),
+        )
+        .into_any_element()
+    }
+
+    /// What the clipboard monitor has seen, newest first — a drawer on the
+    /// Collect page instead of a separate tab.
+    fn history_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let history = self
+            .state
+            .lock()
+            .map(|state| state.history.clone())
+            .unwrap_or_default();
+
+        let header = components::section_header_inline(
+            locale::t("Clipboard history", "剪贴板历史"),
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .child(components::count_chip(history.len(), theme::primary()))
+                .child(components::button(
+                    "clear-history",
+                    locale::t("Delete all", "全部删除"),
+                    !history.is_empty(),
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            state.clear_history();
+                        }
+                        this.show_toast_info(locale::t("History cleared", "历史已清空"));
+                        cx.notify();
+                    }),
+                )),
+        );
+
+        let mut list = div()
+            .id("history-list")
             .flex()
-            .flex_row()
+            .flex_col()
             .w_full()
-            .gap(px(18.0))
-            .child(div().flex_1().child(self.manual_import_panel(cx)))
-            .child(div().flex_1().child(self.export_files_panel(window, cx)))
-            .into_any_element()
+            .h(px(HISTORY_LIST_HEIGHT))
+            .p(px(8.0))
+            .rounded(px(theme::RADIUS_MD))
+            .border(px(theme::BORDER_SM))
+            .border_color(theme::subtle_border())
+            .bg(theme::row_bg())
+            .overflow_y_scroll();
+
+        if history.is_empty() {
+            list = list.child(components::empty_state(locale::t(
+                "No history yet",
+                "暂无历史记录",
+            )));
+        } else {
+            for (index, (time, content)) in history.iter().enumerate() {
+                let preview = first_line(content, 110);
+                let mono = self.mono_family.clone();
+                list = list.child(
+                    div().mb(px(6.0)).child(components::row_frame(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .w_full()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_family(mono)
+                                    .text_size(px(BODY))
+                                    .text_color(theme::muted())
+                                    .child(time.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(BODY))
+                                    .text_color(theme::text_color())
+                                    .child(preview),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(components::small_button(
+                                        format!("copy-history-{index}"),
+                                        locale::t("Copy", "复制"),
+                                        {
+                                            let copied = content.clone();
+                                            cx.listener(
+                                                move |this, _event: &ClickEvent, _window, cx| {
+                                                    copy_to_clipboard(&copied);
+                                                    this.show_toast_success(locale::t(
+                                                        "Copied",
+                                                        "已复制",
+                                                    ));
+                                                    cx.notify();
+                                                },
+                                            )
+                                        },
+                                    ))
+                                    .child(components::small_button(
+                                        format!("delete-history-{index}"),
+                                        locale::t("Delete", "删除"),
+                                        cx.listener(
+                                            move |this, _event: &ClickEvent, _window, cx| {
+                                                if let Ok(mut state) = this.state.lock() {
+                                                    state.delete_history(index);
+                                                }
+                                                cx.notify();
+                                            },
+                                        ),
+                                    )),
+                            ),
+                    )),
+                );
+            }
+        }
+
+        components::section(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(10.0))
+                .child(header)
+                .child(list),
+        )
+        .into_any_element()
     }
 
-    fn manual_import_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The collapsed-by-default manual import: a small textarea for pasting or
+    /// typing LCSC ids.
+    fn manual_import_panel(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let status = match &self.manual_import_status {
             Some(ManualImportStatus::Imported(count)) => Some(format!(
                 "{} {}",
@@ -62,12 +280,6 @@ impl SeexUi {
             }
             None => None,
         };
-
-        // The button shares the title's line, so the box below gets the room the
-        // action row used to take.
-        // Fill the card: its 267px minus the 16px padding top and bottom, the
-        // 40px title row and the gaps — less one line when a status shows.
-        let box_height = if status.is_some() { 151.0 } else { 185.0 };
 
         let mut body = div()
             .flex()
@@ -86,19 +298,35 @@ impl SeexUi {
                         "Manual import",
                         "手动导入",
                     )))
-                    .child(components::button(
-                        "import-ids",
-                        locale::t("Import IDs", "导入 ID"),
-                        true,
-                        cx.listener(|this, _event: &ClickEvent, window, cx| {
-                            this.import_ids(window, cx);
-                        }),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(components::button(
+                                "import-ids",
+                                locale::t("Import IDs", "导入 ID"),
+                                true,
+                                cx.listener(|this, _event: &ClickEvent, window, cx| {
+                                    this.import_ids(window, cx);
+                                }),
+                            ))
+                            .child(components::button(
+                                "close-manual-import",
+                                locale::t("Close", "收起"),
+                                true,
+                                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                    this.show_manual_import = false;
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
             )
             .child(
-                div().w_full().h(px(box_height)).child(
+                div().w_full().h(px(MANUAL_IMPORT_HEIGHT)).child(
                     Textarea::new(&self.import_input)
-                        .h(px(box_height))
+                        .h(px(MANUAL_IMPORT_HEIGHT))
                         .text_size(px(22.0))
                         .font_weight(FontWeight::BOLD)
                         .border(px(theme::BORDER_SM))
@@ -107,7 +335,6 @@ impl SeexUi {
                         .shadow(theme::shadow_sm()),
                 ),
             );
-
         if let Some(status) = status {
             body = body.child(
                 div()
@@ -116,135 +343,23 @@ impl SeexUi {
                     .child(status),
             );
         }
-
-        components::section_with_min_height(MONITOR_PANEL_HEIGHT, body).into_any_element()
+        components::section(body).into_any_element()
     }
 
-    fn export_files_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let bom_language = self
-            .state
-            .lock()
-            .map(|state| state.bom_language.clone())
-            .unwrap_or_default();
-        let path_input = self.input(InputSlot::MatchedPath, window, cx);
-
-        components::section_with_min_height(
-            MONITOR_PANEL_HEIGHT,
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_start()
-                        .justify_between()
-                        .w_full()
-                        .gap(px(12.0))
-                        .child(components::section_header(
-                            locale::t("Export files", "导出文件"),
-                            locale::t(
-                                "UTF-8 CSV with metadata and capture counts. Quantity starts at 1.",
-                                "UTF-8 CSV，含元数据和采集次数。数量默认为 1。",
-                            ),
-                        ))
-                        .child(components::button(
-                            "browse-save-csv",
-                            locale::t("Browse", "浏览"),
-                            true,
-                            cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                this.start_file_dialog(FileDialogKind::SaveCsv, cx);
-                                cx.notify();
-                            }),
-                        )),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(components::fixed_label(locale::t(
-                            "BOM export path:",
-                            "BOM 导出路径:",
-                        )))
-                        .child(div().flex_1().child(components::form_input(&path_input))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(components::fixed_label(locale::t(
-                            "Metadata language:",
-                            "元数据语言:",
-                        )))
-                        .child(components::selectable(
-                            "bom-chinese",
-                            locale::t("Chinese", "中文"),
-                            bom_language != "english",
-                            cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                if let Ok(mut state) = this.state.lock() {
-                                    state.set_bom_language("chinese".to_string());
-                                }
-                                this.mark_config_dirty();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(components::selectable(
-                            "bom-english",
-                            locale::t("English", "英文"),
-                            bom_language == "english",
-                            cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                if let Ok(mut state) = this.state.lock() {
-                                    state.set_bom_language("english".to_string());
-                                }
-                                this.mark_config_dirty();
-                                cx.notify();
-                            }),
-                        )),
-                ),
-        )
-        .into_any_element()
-    }
-
-    fn import_ids(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.import_input.read(cx).value().to_string();
-        let count = self
-            .state
-            .lock()
-            .map(|mut state| {
-                let imported = crate::extract::extract_lcsc_ids(&text);
-                let count = imported.len();
-                state.import_text(text);
-                count
-            })
-            .unwrap_or(0);
-        self.manual_import_status = Some(if count == 0 {
-            ManualImportStatus::NoIds
-        } else {
-            ManualImportStatus::Imported(count)
-        });
-        self.import_input
-            .update(cx, |state, cx| state.set_value("", window, cx));
-    }
-
-    fn monitor_actions(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let (matched_count, bom_running, bom_result) = self
+    /// The matched list, filling the rest of the page, with its toolbar above.
+    fn matched_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (items, bom_running, bom_result) = self
             .state
             .lock()
             .map(|state| {
                 (
-                    state.matched.len(),
+                    state.matched.clone(),
                     state.bom_running,
                     state.bom_last_result.clone(),
                 )
             })
-            .unwrap_or((0, false, None));
-
+            .unwrap_or_default();
+        let count = items.len();
         let export_label = if bom_running {
             locale::t("Exporting...", "导出中...")
         } else {
@@ -256,7 +371,7 @@ impl SeexUi {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(12.0))
+                .gap(px(10.0))
                 .child(
                     div()
                         .text_size(px(BODY))
@@ -301,52 +416,75 @@ impl SeexUi {
                 ))
         };
 
-        let mut row = div().flex().flex_col().w_full().gap(px(10.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(12.0))
-                .child(components::metric_pill(
-                    locale::t("Matched", "匹配结果"),
-                    matched_count,
-                    theme::primary(),
-                ))
-                .child(components::button(
-                    "copy-ids",
-                    locale::t("Copy IDs", "复制 ID"),
-                    true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.copy_ids(cx);
-                    }),
-                ))
-                .child(components::button(
-                    "export-bom",
-                    export_label,
-                    matched_count > 0 && !bom_running,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        crate::bom::spawn_save_matched(
-                            std::sync::Arc::clone(&this.state),
-                            crate::text_export::Format::Csv,
-                        );
-                        cx.notify();
-                    }),
-                ))
-                .child(components::button(
-                    "export-bom-markdown",
-                    locale::t("Export BOM Markdown", "导出 BOM Markdown"),
-                    matched_count > 0 && !bom_running,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        crate::bom::spawn_save_matched(
-                            std::sync::Arc::clone(&this.state),
-                            crate::text_export::Format::Markdown,
-                        );
-                        cx.notify();
-                    }),
-                ))
-                .child(clear),
-        );
+        let toolbar = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.0))
+            .child(components::button(
+                "copy-ids",
+                locale::t("Copy IDs", "复制 ID"),
+                true,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.copy_ids(cx);
+                }),
+            ))
+            .child(components::button(
+                "export-bom",
+                export_label,
+                count > 0 && !bom_running,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    crate::bom::spawn_save_matched(
+                        std::sync::Arc::clone(&this.state),
+                        crate::text_export::Format::Csv,
+                    );
+                    cx.notify();
+                }),
+            ))
+            .child(components::button(
+                "export-bom-markdown",
+                locale::t("Export BOM Markdown", "导出 BOM Markdown"),
+                count > 0 && !bom_running,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    crate::bom::spawn_save_matched(
+                        std::sync::Arc::clone(&this.state),
+                        crate::text_export::Format::Markdown,
+                    );
+                    cx.notify();
+                }),
+            ))
+            .child(clear);
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(components::panel_title(locale::t(
+                                "Matched components",
+                                "已匹配元件",
+                            )))
+                            .child(components::count_chip(count, theme::primary())),
+                    )
+                    .child(toolbar),
+            );
 
         if let Some(result) = bom_result {
             let color = if bom_running {
@@ -354,59 +492,23 @@ impl SeexUi {
             } else {
                 theme::success()
             };
-            row = row.child(div().text_size(px(BODY)).text_color(color).child(result));
+            body = body.child(div().text_size(px(BODY)).text_color(color).child(result));
         }
 
-        row.into_any_element()
-    }
-
-    fn copy_ids(&mut self, cx: &mut Context<Self>) {
-        let ids = self
-            .state
-            .lock()
-            .map(|state| state.get_unique_ids())
-            .unwrap_or_default();
-        if ids.is_empty() {
-            self.show_toast_info(locale::t("No IDs to copy", "没有可复制的 ID"));
-        } else {
-            crate::ui::app::copy_to_clipboard(&ids.join("\n"));
-            let count = ids.len();
-            let message = match locale::lang() {
-                crate::ui::locale::Lang::En => format!("Copied {count} IDs"),
-                crate::ui::locale::Lang::Zh => format!("已复制 {count} 个 ID"),
-            };
-            self.show_toast_success(message);
-        }
-        cx.notify();
-    }
-
-    fn matched_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let items = self
-            .state
-            .lock()
-            .map(|state| state.matched.clone())
-            .unwrap_or_default();
-
-        let mut body = div().flex().flex_col().w_full().gap(px(10.0)).child(
-            components::section_header_inline(
-                locale::t("Matched", "匹配结果"),
-                components::count_chip(items.len(), theme::primary()),
-            ),
-        );
-
+        let mut list = div()
+            .id("matched-list")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll();
         if items.is_empty() {
-            body = body.child(components::empty_state(locale::t(
-                "No matches yet",
-                "暂无匹配结果",
+            list = list.child(components::empty_state(locale::t(
+                "No matches yet — copy an LCSC part number and it appears here.",
+                "暂无匹配结果 —— 复制立创商城编号后会自动出现在这里。",
             )));
         } else {
-            let mut list = div()
-                .id("matched-list")
-                .flex()
-                .flex_col()
-                .w_full()
-                .h(px(MATCHED_LIST_HEIGHT))
-                .overflow_y_scroll();
             for (index, item) in items.iter().enumerate() {
                 list = list.child(
                     div().mb(px(6.0)).child(components::row_frame(
@@ -437,7 +539,7 @@ impl SeexUi {
                                             let id = item.lcsc_id.clone();
                                             cx.listener(
                                                 move |this, _event: &ClickEvent, _window, cx| {
-                                                    crate::ui::app::copy_to_clipboard(&id);
+                                                    copy_to_clipboard(&id);
                                                     this.show_toast_success(locale::t(
                                                         "Copied",
                                                         "已复制",
@@ -463,9 +565,201 @@ impl SeexUi {
                     )),
                 );
             }
-            body = body.child(list);
+        }
+        body = body.child(list);
+
+        // BOM settings (path + metadata language) fold away under the list.
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(12.0))
+                .child(components::small_button(
+                    "toggle-bom-settings",
+                    match (locale::lang(), self.show_bom_settings) {
+                        (crate::ui::locale::Lang::En, false) => "BOM settings (path / language) ▾",
+                        (crate::ui::locale::Lang::En, true) => "BOM settings (path / language) ▴",
+                        (crate::ui::locale::Lang::Zh, false) => "BOM 设置（路径 / 语言）▾",
+                        (crate::ui::locale::Lang::Zh, true) => "BOM 设置（路径 / 语言）▴",
+                    }
+                    .to_string(),
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.show_bom_settings = !this.show_bom_settings;
+                        cx.notify();
+                    }),
+                )),
+        );
+        if self.show_bom_settings {
+            body = body.child(self.bom_settings_rows(window, cx));
         }
 
-        components::section(body).into_any_element()
+        components::section_fill(body).into_any_element()
+    }
+
+    /// BOM export path + metadata language, the two settings the BOM buttons
+    /// use.
+    fn bom_settings_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let bom_language = self
+            .state
+            .lock()
+            .map(|state| state.bom_language.clone())
+            .unwrap_or_default();
+        let path_input = self.input(InputSlot::MatchedPath, window, cx);
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(components::fixed_label(locale::t(
+                        "BOM export path:",
+                        "BOM 导出路径:",
+                    )))
+                    .child(div().flex_1().child(components::form_input(&path_input)))
+                    .child(components::button(
+                        "browse-save-csv",
+                        locale::t("Browse", "浏览"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_file_dialog(FileDialogKind::SaveCsv, cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(components::fixed_label(locale::t(
+                        "Metadata language:",
+                        "元数据语言:",
+                    )))
+                    .child(components::selectable(
+                        "bom-chinese",
+                        locale::t("Chinese", "中文"),
+                        bom_language != "english",
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            if let Ok(mut state) = this.state.lock() {
+                                state.set_bom_language("chinese".to_string());
+                            }
+                            this.mark_config_dirty();
+                            cx.notify();
+                        }),
+                    ))
+                    .child(components::selectable(
+                        "bom-english",
+                        locale::t("English", "英文"),
+                        bom_language == "english",
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            if let Ok(mut state) = this.state.lock() {
+                                state.set_bom_language("english".to_string());
+                            }
+                            this.mark_config_dirty();
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
+    /// The bottom line: the manual-import toggle/reveal and the primary “next:
+    /// export” action.
+    fn collect_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self
+            .state
+            .lock()
+            .map(|state| state.matched.len())
+            .unwrap_or(0);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(12.0))
+            .child(components::button(
+                "toggle-manual-import",
+                match (locale::lang(), self.show_manual_import) {
+                    (crate::ui::locale::Lang::En, false) => {
+                        "＋ Manual import / paste IDs ▾".to_string()
+                    }
+                    (crate::ui::locale::Lang::En, true) => "Manual import ▴".to_string(),
+                    (crate::ui::locale::Lang::Zh, false) => "＋ 手动导入 / 粘贴编号 ▾".to_string(),
+                    (crate::ui::locale::Lang::Zh, true) => "手动导入 ▴".to_string(),
+                },
+                true,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.show_manual_import = !this.show_manual_import;
+                    cx.notify();
+                }),
+            ))
+            .child(div().flex_1())
+            .child(components::primary_button(
+                "next-export",
+                match locale::lang() {
+                    crate::ui::locale::Lang::En => {
+                        format!("Next: export EDA libraries ({count}) →")
+                    }
+                    crate::ui::locale::Lang::Zh => {
+                        format!("下一步：导出 EDA 库 ({count}) →")
+                    }
+                },
+                count > 0,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.page = Page::Export;
+                    cx.notify();
+                }),
+            ))
+            .into_any_element()
+    }
+
+    fn import_ids(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.import_input.read(cx).value().to_string();
+        let count = self
+            .state
+            .lock()
+            .map(|mut state| {
+                let imported = crate::extract::extract_lcsc_ids(&text);
+                let count = imported.len();
+                state.import_text(text);
+                count
+            })
+            .unwrap_or(0);
+        self.manual_import_status = Some(if count == 0 {
+            ManualImportStatus::NoIds
+        } else {
+            ManualImportStatus::Imported(count)
+        });
+        self.import_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
+    }
+
+    fn copy_ids(&mut self, cx: &mut Context<Self>) {
+        let ids = self
+            .state
+            .lock()
+            .map(|state| state.get_unique_ids())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            self.show_toast_info(locale::t("No IDs to copy", "没有可复制的 ID"));
+        } else {
+            copy_to_clipboard(&ids.join("\n"));
+            let count = ids.len();
+            let message = match locale::lang() {
+                crate::ui::locale::Lang::En => format!("Copied {count} IDs"),
+                crate::ui::locale::Lang::Zh => format!("已复制 {count} 个 ID"),
+            };
+            self.show_toast_success(message);
+        }
+        cx.notify();
     }
 }

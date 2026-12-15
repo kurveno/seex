@@ -58,6 +58,41 @@ pub fn button(
     }
 }
 
+/// The one filled action per page: accent ink, white text, a taller frame so it
+/// reads as the primary next step.
+pub fn primary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(46.0))
+        .px(px(22.0))
+        .rounded(px(theme::RADIUS_MD))
+        .bg(theme::primary())
+        .border(px(theme::BORDER))
+        .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
+        .text_size(px(BODY))
+        .text_color(theme::white())
+        .cursor_pointer()
+        .child(label.into());
+
+    if enabled {
+        element
+            .hover(|style| style.opacity(0.88))
+            .on_click(on_click)
+    } else {
+        element.opacity(0.45)
+    }
+}
+
 /// A small button for list rows.
 pub fn small_button(
     id: impl Into<ElementId>,

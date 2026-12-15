@@ -129,34 +129,16 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The settings panel grows with its rows — Cadence has the most of them, and
-        // a 20px field is 44px tall — so the page scrolls instead of squeezing the
-        // failure list: the list keeps a usable height, and nothing inside it (its
-        // own description, the empty-state line) is clipped by the panel outline.
         div()
-            .id("export-page-scroll")
             .flex()
             .flex_col()
             .w_full()
             .h_full()
-            .overflow_y_scroll()
-            .child(div().flex_shrink_0().child(self.export_run_panel(cx)))
-            .child(div().h(px(10.0)).flex_shrink_0())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(self.export_settings_panel(window, cx)),
-            )
-            .child(div().h(px(10.0)).flex_shrink_0())
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .flex_shrink_0()
-                    .min_h(px(190.0))
-                    .child(self.failed_ids_panel(cx)),
-            )
+            .min_h(px(0.0))
+            .gap(px(10.0))
+            .child(self.export_run_panel(cx))
+            .child(self.failed_ids_panel(cx))
+            .child(self.export_settings_panel(window, cx))
             .into_any_element()
     }
 
@@ -180,12 +162,7 @@ impl SeexUi {
             .items_center()
             .gap(px(10.0))
             .w_full()
-            .child(
-                div()
-                    .text_size(px(BODY))
-                    .text_color(theme::text_color())
-                    .child(locale::t("Failed IDs", "失败 ID")),
-            )
+            .child(components::panel_title(locale::t("Failed IDs", "失败 ID")))
             .child(components::count_chip(count, accent))
             .child(div().flex_1())
             .child(components::button(
@@ -197,28 +174,19 @@ impl SeexUi {
                 }),
             ));
 
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .w_full()
-            .child(header)
-            .child(
-                div()
-                    .text_size(px(SMALL))
-                    .text_color(theme::muted())
-                    .child(locale::t(
-                        "Components the last export could not write.",
-                        "上次导出未能写入的元件。",
-                    )),
-            );
+        let mut body = div().flex().flex_col().gap(px(8.0)).w_full().child(header);
 
         if ids.is_empty() {
-            body = body.child(components::empty_state(locale::t(
-                "Nothing failed in the last export.",
-                "上次导出没有失败项。",
-            )));
+            body = body.child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
+                locale::t("Nothing failed in the last export.", "上次导出没有失败项。"),
+            ));
         } else {
+            body = body.child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
+                locale::t(
+                    "Components the last export could not write.",
+                    "上次导出未能写入的元件。",
+                ),
+            ));
             let mut chips = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
             for id in &ids {
                 chips = chips.child(components::chip(id.clone(), theme::danger()));
@@ -226,15 +194,14 @@ impl SeexUi {
             body = body.child(
                 div()
                     .id("failed-ids-scroll")
-                    .flex_1()
-                    .min_h(px(0.0))
                     .w_full()
+                    .h(px(88.0))
                     .overflow_y_scroll()
                     .child(chips),
             );
         }
 
-        components::section_fill(body).into_any_element()
+        components::section(body).into_any_element()
     }
 
     /// The ids the last export failed on.
@@ -265,7 +232,7 @@ impl SeexUi {
     }
 
     fn export_run_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let (matched_count, running, result, progress) = self
+        let (matched_count, running, result, progress, target, output_path) = self
             .state
             .lock()
             .map(|state| {
@@ -276,49 +243,67 @@ impl SeexUi {
                     state.export_progress.as_ref().map(|progress| {
                         (progress.current, progress.total, progress.message.clone())
                     }),
+                    state.export_target.clone(),
+                    state.export_output_path.clone(),
                 )
             })
-            .unwrap_or((0, false, None, None));
+            .unwrap_or_default();
         // A Cadence export needs a bound Cadence folder and its four locations.
         let unbound = self
             .state
             .lock()
             .map(|state| state.export_target == "cadence" && !cadence_ready(&state))
             .unwrap_or(false);
+        let target_label = match target.as_str() {
+            "kicad" => "KiCad",
+            "cadence" => "Cadence",
+            _ => "Altium",
+        };
+        let folder = if output_path.trim().is_empty() {
+            locale::t("no output folder yet", "尚未设置导出目录").to_string()
+        } else {
+            output_path.clone()
+        };
 
         let mut body = div()
             .flex()
             .flex_col()
             .w_full()
             .gap(px(10.0))
-            .child(components::section_header_inline(
-                locale::t("EDA Library Export", "EDA 库导出"),
-                components::metric_pill(
-                    locale::t("Ready", "待导出"),
-                    matched_count,
-                    theme::primary(),
-                ),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .gap(px(12.0))
+                    .child(components::panel_title(locale::t(
+                        "Export EDA libraries",
+                        "导出 EDA 库",
+                    )))
+                    .child(components::metric_pill(
+                        locale::t("Ready", "待导出"),
+                        matched_count,
+                        theme::primary(),
+                    )),
+            )
             .child(
                 div()
                     .text_size(px(BODY))
                     .text_color(theme::muted())
-                    .child(locale::t(
-                        "Altium, KiCad and Cadence export",
-                        "导出 Altium、KiCad 和 Cadence 库",
-                    )),
+                    .child(format!("{target_label}  ·  {folder}")),
             );
-
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .w_full()
-            .gap(px(12.0));
 
         if let Some(result) = &result {
             let metrics = metric_values(result);
+            let mut metric_row = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.0))
+                .w_full();
             for (index, label) in metric_labels().iter().enumerate() {
                 let key = ["Elapsed", "Total", "Success", "Skipped", "Failed"][index];
                 let value = metrics
@@ -333,30 +318,40 @@ impl SeexUi {
                 } else {
                     theme::text_color()
                 };
-                // A plain count now: the ids themselves have their own panel at
-                // the bottom of the page.
-                row = row.child(components::pill_text(format!("{label} {value}"), color));
+                metric_row =
+                    metric_row.child(components::pill_text(format!("{label} {value}"), color));
             }
+            if !output_path.trim().is_empty() {
+                let path = output_path.clone();
+                metric_row = metric_row.child(components::button(
+                    "open-export-folder",
+                    locale::t("Open folder", "打开输出目录"),
+                    true,
+                    cx.listener(move |_this, _event: &ClickEvent, _window, _cx| {
+                        open_folder(&path);
+                    }),
+                ));
+            }
+            body = body.child(metric_row);
         }
 
-        // The bar takes every pixel the button does not need, which is the
-        // width the egui page gave it (`available_width - 160`). A spacer next
-        // to it would split that space in two and leave the bar half-length.
-        let bar = progress.map(|(current, total, message)| {
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .gap(px(12.0));
+        if let Some((current, total, message)) = progress {
             let value = if total > 0 {
                 current as f32 / total as f32
             } else {
                 0.0
             };
-            components::progress_bar(value, message)
-        });
-        if let Some(bar) = bar {
-            row = row.child(bar);
+            row = row.child(components::progress_bar(value, message));
         } else {
             row = row.child(div().flex_1());
         }
-
-        row = row.child(components::button(
+        row = row.child(components::primary_button(
             "export-library",
             if running {
                 locale::t("Running...", "运行中...")
@@ -369,7 +364,6 @@ impl SeexUi {
                 cx.notify();
             }),
         ));
-
         body = body.child(row);
 
         if let Some(reason) = result.as_deref().and_then(failure_reason) {
@@ -1011,7 +1005,7 @@ impl SeexUi {
             ))
             .child(target_row);
 
-        if target != "kicad" && target != "cadence" {
+        if self.show_advanced && target != "kicad" && target != "cadence" {
             // The fill can be "no colour", so its palette leads with the
             // candidate for that; the stroke always has a colour.
             let no_fill = components::none_color_candidate(
@@ -1062,7 +1056,7 @@ impl SeexUi {
             .child(toggles);
 
         if target == "cadence" {
-            body = self.cadence_rows(body, scope_row, toggles_row, window, cx);
+            body = self.cadence_rows(body, scope_row, div(), window, cx);
         } else {
             body = body
                 .child(
@@ -1113,8 +1107,7 @@ impl SeexUi {
                                 .w(px(80.0))
                                 .child(components::form_input_compact(&parallel_input)),
                         ),
-                )
-                .child(toggles_row);
+                );
         }
 
         // The explanation for a toggle sits directly under the row, where it is
@@ -1130,9 +1123,73 @@ impl SeexUi {
             }
             _ => div().into_any_element(),
         };
+        let advanced_label = if self.show_advanced {
+            locale::t("Hide advanced options ▴", "隐藏高级选项 ▴")
+        } else {
+            locale::t("Advanced options ▾", "高级选项 ▾")
+        };
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(12.0))
+                .child(components::button(
+                    "toggle-advanced",
+                    advanced_label,
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.show_advanced = !this.show_advanced;
+                        cx.notify();
+                    }),
+                )),
+        );
+        if self.show_advanced {
+            body = body.child(toggles_row);
+        }
         body = body.child(div().h(px(34.0)).w_full().child(hint));
 
-        components::section(body).into_any_element()
+        components::section_fill(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(
+                    div()
+                        .id("export-settings-scroll")
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .child(body),
+                ),
+        )
+        .into_any_element()
+    }
+}
+
+/// Opens a folder in the desktop's file manager.
+fn open_folder(path: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = path;
     }
 }
 
