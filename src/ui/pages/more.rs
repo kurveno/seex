@@ -61,6 +61,7 @@ impl SeexUi {
                     cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                         this.theme_preset = id.to_string();
                         crate::ui::theme::set_theme_index(crate::ui::theme::theme_index(id));
+                        crate::ui::comic::apply_kit(cx);
                         this.mark_config_dirty();
                         cx.notify();
                     }),

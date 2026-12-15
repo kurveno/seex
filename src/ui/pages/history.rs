@@ -66,8 +66,9 @@ impl SeexUi {
             .min_h(px(0.0))
             .p(px(8.0))
             .rounded(px(theme::RADIUS_MD))
-            .border(px(1.0))
+            .border(px(theme::BORDER_SM))
             .border_color(theme::subtle_border())
+            .bg(theme::row_bg())
             .overflow_y_scroll();
 
         if history.is_empty() {

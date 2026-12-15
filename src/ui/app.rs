@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 use gpui::*;
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use gpui_component::{Root, Theme as KitTheme, ThemeMode};
+use gpui_component::{InteractiveElementExt as _, Root, Theme as KitTheme, ThemeMode};
 
 use crate::config::{AppConfig, ExportConfig, MonitorConfig};
 use crate::monitor::{MonitorHandle, MonitorState};
 use crate::ui::fonts::FontSlot;
 use crate::ui::locale::{self, Lang};
-use crate::ui::{components, fonts, theme};
+use crate::ui::{comic, components, fonts, theme};
 
 pub const PATTERN_QUICK: &str = "regex:(?m)^(C\\d{3,})$";
 pub const PATTERN_FULL: &str = "regex:编号[：:]\\s*(C\\d+)";
@@ -249,6 +249,9 @@ pub struct SeexUi {
     pub donation_aspect: f32,
     pub page: Page,
     pub pin_on_top: bool,
+    /// Set while the comic title bar has the pointer pressed, so the first
+    /// motion turns into a window drag.
+    title_drag: bool,
     pub show_matched: bool,
     pub clear_confirm: bool,
     last_theme_check: Instant,
@@ -404,24 +407,27 @@ pub fn run() {
 
         let dark = theme::detect_dark_mode();
         theme::set_dark_mode(dark);
-        KitTheme::change(
-            if dark {
-                ThemeMode::Dark
-            } else {
-                ThemeMode::Light
-            },
-            None,
-            cx,
-        );
+        // The comic skin always paints its warm paper, whatever the system
+        // appearance, so the kit's own widgets stay on the light palette too.
+        let mode = if theme::is_comic() {
+            ThemeMode::Light
+        } else if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        KitTheme::change(mode, None, cx);
+        comic::apply_kit(cx);
 
         let font_names = cx.text_system().all_font_names();
         // The kit draws its own widgets — tooltips, text boxes — from its theme
         // font, so the saved family has to be pushed there at start-up too, not
         // only when the user picks one on the Font page.
         let saved = AppConfig::load().latin_font;
-        let family: SharedString = saved
-            .unwrap_or_else(|| system_font(&font_names).to_string())
-            .into();
+        let fallback_family = saved.unwrap_or_else(|| system_font(&font_names).to_string());
+        let display_family = fonts::display_family(&font_names, &fallback_family);
+        let family: SharedString = fallback_family.into();
+        fonts::remember_display(display_family);
         cx.global_mut::<KitTheme>().font_family = family.clone();
         fonts::remember(fonts::ui_font(
             family,
@@ -432,6 +438,15 @@ pub fn run() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(1080.0), px(720.0))),
+            // The window draws its own comic title bar (the pink strip with
+            // the chunky window buttons); the native title bar is hidden.
+            titlebar: Some(TitlebarOptions {
+                title: Some(app_title().into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(9.0), px(9.0))),
+            }),
+            app_owns_titlebar_drag: true,
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
 
@@ -492,6 +507,7 @@ impl SeexUi {
         let _ = window;
         let config = AppConfig::load();
         theme::set_theme_index(theme::theme_index(&config.theme));
+        comic::apply_kit(cx);
 
         let mut initial = MonitorState::new();
         apply_config_to_state(&config, &mut initial);
@@ -518,6 +534,7 @@ impl SeexUi {
             .clone()
             .unwrap_or_else(|| system_font(&font_names).to_string())
             .into();
+        fonts::remember_display(fonts::display_family(&font_names, &font_latin));
         let han_fallbacks = FontFallbacks::from_fonts(fonts::han_chain(config.han_font.as_deref()));
         locale::set_lang(if config.ui_language.eq_ignore_ascii_case("chinese") {
             Lang::Zh
@@ -558,6 +575,7 @@ impl SeexUi {
             donation_aspect,
             page: Page::Monitor,
             pin_on_top: false,
+            title_drag: false,
             show_matched: true,
             clear_confirm: false,
             last_theme_check: Instant::now(),
@@ -920,6 +938,11 @@ impl SeexUi {
     }
 
     fn sync_system_theme(&mut self, cx: &mut Context<Self>) {
+        if theme::is_comic() {
+            // The comic skin keeps its warm paper palette in both system
+            // appearances, so there is nothing to switch.
+            return;
+        }
         if self.last_theme_check.elapsed() < Duration::from_secs(2) {
             return;
         }
@@ -1278,6 +1301,7 @@ impl SeexUi {
         );
         // Keep the kit's own widgets (text boxes, tooltips) on the same face.
         cx.global_mut::<KitTheme>().font_family = family.clone().into();
+        fonts::remember_display(fonts::display_family(&self.font_names, &family));
         fonts::remember(fonts::ui_font(family.into(), self.han_fallbacks.clone()));
         self.mark_config_dirty();
     }
@@ -1298,6 +1322,138 @@ impl SeexUi {
         self.mark_config_dirty();
     }
 
+    /// The comic title bar the window draws for itself: an accent-coloured
+    /// strip with the arrow badge, the SeEx wordmark, a yellow tagline sticker
+    /// and the three chunky window buttons on the right.
+    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let maximize_glyph = if window.is_maximized() { "▣" } else { "□" };
+        let is_macos = cfg!(target_os = "macos");
+        let bar = div()
+            .id("title-bar")
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .h(px(48.0))
+            .pl(px(if is_macos { 78.0 } else { 12.0 }))
+            .pr(px(12.0))
+            .gap(px(10.0))
+            .bg(theme::primary())
+            .border_b(px(theme::BORDER))
+            .border_color(theme::border())
+            .text_color(theme::white())
+            .child(comic::title_backdrop())
+            .on_double_click(|_, window, _| window.zoom_window())
+            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _window, _cx| {
+                this.title_drag = false;
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, _cx| {
+                    this.title_drag = !window.default_prevented();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, _cx| {
+                    this.title_drag = false;
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.title_drag = false;
+                    return;
+                }
+                if this.title_drag {
+                    this.title_drag = false;
+                    cx.stop_active_drag(window);
+                    window.start_window_move();
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(32.0))
+                            .rounded_full()
+                            .bg(theme::white())
+                            .border(px(2.5))
+                            .border_color(theme::border())
+                            .shadow(theme::shadow_sm())
+                            .font(fonts::display_logo_font())
+                            .text_size(px(20.0))
+                            .text_color(theme::primary())
+                            .child("↓"),
+                    )
+                    .child(
+                        div()
+                            .font(fonts::display_logo_font())
+                            .text_size(px(26.0))
+                            .text_color(theme::white())
+                            .child("SeEx"),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded(px(8.0))
+                            .bg(theme::yellow())
+                            .border(px(2.0))
+                            .border_color(theme::border())
+                            .font(fonts::display_font())
+                            .text_size(px(13.0))
+                            .text_color(theme::text_color())
+                            .child(locale::t("seek and export", "seek and export")),
+                    ),
+            )
+            .child(
+                div()
+                    .id("title-drag-region")
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            );
+
+        if is_macos {
+            bar
+        } else {
+            bar.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(comic::window_control(
+                        "comic-window-min",
+                        "–",
+                        false,
+                        cx.listener(|_, _: &ClickEvent, window, _| window.minimize_window()),
+                    ))
+                    .child(comic::window_control(
+                        "comic-window-max",
+                        maximize_glyph,
+                        false,
+                        cx.listener(|_, _: &ClickEvent, window, _| window.zoom_window()),
+                    ))
+                    .child(comic::window_control(
+                        "comic-window-close",
+                        "✕",
+                        true,
+                        cx.listener(|_, _: &ClickEvent, window, _| window.remove_window()),
+                    )),
+            )
+        }
+    }
+
     fn top_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -1305,11 +1461,11 @@ impl SeexUi {
             .items_center()
             .gap(px(8.0))
             .w_full()
-            .h(px(64.0))
+            .h(px(66.0))
             .px(px(14.0))
-            .py(px(5.0))
+            .py(px(6.0))
             .bg(theme::surface())
-            .border_b(px(1.0))
+            .border_b(px(theme::BORDER))
             .border_color(theme::border())
             .child(
                 div()
@@ -1381,12 +1537,18 @@ impl SeexUi {
         };
         div()
             .id("monitoring-toggle")
+            .flex()
+            .items_center()
             .flex_shrink_0()
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(theme::RADIUS_MD))
+            .px(px(12.0))
+            .py(px(5.0))
+            .rounded(px(14.0))
+            .bg(theme::chip_bg(color))
+            .border(px(theme::BORDER_SM))
+            .border_color(theme::border())
+            .shadow(theme::shadow_sm())
             .cursor_pointer()
-            .hover(|style| style.bg(theme::top_bar_hover()))
+            .hover(|style| style.bg(theme::widget_hover_bg()))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 if let Ok(mut state) = this.state.lock() {
                     let enabled = !state.monitoring;
@@ -1394,8 +1556,9 @@ impl SeexUi {
                 }
                 cx.notify();
             }))
+            .font(fonts::display_font())
             .text_size(px(theme::scaled_font(24.0)))
-            .text_color(color)
+            .text_color(theme::text_color())
             .child(label)
             .into_any_element()
     }
@@ -1415,15 +1578,27 @@ impl SeexUi {
         // bottom, and the status bar, past the window.
         div()
             .id("central-scroll")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .w_full()
             .min_h(px(0.0))
             .bg(theme::app_bg())
-            .px(px(24.0))
-            .py(px(18.0))
-            .child(page)
+            .overflow_hidden()
+            .child(comic::backdrop())
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .w_full()
+                    .min_h(px(0.0))
+                    .px(px(24.0))
+                    .py(px(18.0))
+                    .child(page),
+            )
     }
 
     fn status_bar(&self, window: &Window) -> impl IntoElement {
@@ -1497,7 +1672,7 @@ impl SeexUi {
             .px(px(PADDING))
             .py(px(5.0))
             .bg(theme::surface())
-            .border_t(px(1.0))
+            .border_t(px(theme::BORDER))
             .border_color(theme::border())
             .text_size(px(theme::scaled_font(24.0)))
             .text_color(theme::text_color())
@@ -1599,7 +1774,11 @@ impl Render for SeexUi {
                 self.font_latin.clone(),
                 self.han_fallbacks.clone(),
             ))
+            .font_weight(FontWeight::BOLD)
             .bg(theme::app_bg())
+            .border(px(theme::BORDER))
+            .border_color(theme::border())
+            .child(self.title_bar(window, cx))
             .child(self.top_bar(cx))
             .child(self.central(window, cx))
             .child(self.status_bar(window))

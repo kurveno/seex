@@ -82,13 +82,10 @@ impl SeexUi {
                     .justify_between()
                     .w_full()
                     .gap(px(12.0))
-                    .child(
-                        div()
-                            .text_size(px(BODY))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text_color())
-                            .child(locale::t("Manual import", "手动导入")),
-                    )
+                    .child(components::panel_title(locale::t(
+                        "Manual import",
+                        "手动导入",
+                    )))
                     .child(components::button(
                         "import-ids",
                         locale::t("Import IDs", "导入 ID"),
@@ -99,10 +96,14 @@ impl SeexUi {
                     )),
             )
             .child(
-                div()
-                    .w_full()
-                    .h(px(box_height))
-                    .child(Textarea::new(&self.import_input).h(px(box_height))),
+                div().w_full().h(px(box_height)).child(
+                    Textarea::new(&self.import_input)
+                        .h(px(box_height))
+                        .border(px(theme::BORDER_SM))
+                        .border_color(theme::border())
+                        .rounded(px(theme::RADIUS_MD))
+                        .shadow(theme::shadow_sm()),
+                ),
             );
 
         if let Some(status) = status {

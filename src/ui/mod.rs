@@ -6,6 +6,7 @@
 //! by the main binary directly.
 
 pub mod app;
+pub mod comic;
 pub mod components;
 pub mod fonts;
 pub mod locale;

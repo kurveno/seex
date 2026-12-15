@@ -17,7 +17,7 @@ use gpui_component::popover::Popover;
 use gpui_component::slider::{Slider, SliderState};
 use gpui_component::{Sizable, Size};
 
-use crate::ui::theme;
+use crate::ui::{fonts, theme};
 
 const BODY: f32 = 20.0;
 const SMALL: f32 = 14.0;
@@ -37,11 +37,13 @@ pub fn button(
         .items_center()
         .justify_center()
         .h(px(40.0))
-        .px(px(16.0))
+        .px(px(18.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(theme::field_bg())
-        .border(px(1.0))
+        .border(px(theme::BORDER))
         .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
         .text_size(px(BODY))
         .text_color(theme::text_color())
         .cursor_pointer()
@@ -67,12 +69,14 @@ pub fn small_button(
         .flex()
         .items_center()
         .justify_center()
-        .h(px(28.0))
-        .px(px(10.0))
+        .h(px(30.0))
+        .px(px(12.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(theme::field_bg())
-        .border(px(1.0))
+        .border(px(theme::BORDER_SM))
         .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
         .text_size(px(SMALL))
         .text_color(theme::text_color())
         .cursor_pointer()
@@ -99,11 +103,13 @@ pub fn selectable(
         .items_center()
         .justify_center()
         .h(px(40.0))
-        .px(px(16.0))
+        .px(px(18.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(background)
-        .border(px(1.0))
+        .border(px(theme::BORDER))
         .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
         .text_size(px(BODY))
         .text_color(text)
         .cursor_pointer()
@@ -139,8 +145,10 @@ pub fn theme_button(
         .h(px(38.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(background)
-        .border(px(1.0))
+        .border(px(theme::BORDER_SM))
         .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
         .text_size(px(18.0))
         .text_color(text)
         .cursor_pointer()
@@ -186,6 +194,10 @@ pub fn top_bar_button(
         .h(px(44.0))
         .rounded(px(theme::RADIUS_MD))
         .bg(background)
+        .border(px(theme::BORDER))
+        .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(fonts::display_font())
         .hover(move |style| {
             if selected {
                 style
@@ -230,9 +242,10 @@ fn panel(min_height: f32, body: impl IntoElement) -> Div {
         .py(px(16.0))
         .gap(px(10.0))
         .bg(theme::surface())
-        .border(px(1.0))
+        .border(px(theme::BORDER))
         .border_color(theme::border())
         .rounded(px(theme::RADIUS_LG))
+        .shadow(theme::shadow_lg())
         .child(body);
 
     if min_height > 0.0 {
@@ -244,7 +257,7 @@ fn panel(min_height: f32, body: impl IntoElement) -> Div {
     }
 }
 
-/// A list row: `row_bg`, 1px `subtle_border`, 12×8 padding.
+/// A list row: `row_bg`, comic ink outline, 12×8 padding.
 pub fn row_frame(body: impl IntoElement) -> impl IntoElement {
     div()
         .flex()
@@ -255,13 +268,39 @@ pub fn row_frame(body: impl IntoElement) -> impl IntoElement {
         .px(px(12.0))
         .py(px(8.0))
         .bg(theme::row_bg())
-        .border(px(1.0))
+        .border(px(theme::BORDER_SM))
         .border_color(theme::subtle_border())
         .rounded(px(theme::RADIUS_SM))
+        .shadow(theme::shadow_sm())
         .child(body)
 }
 
 /// A panel title with its one-line description underneath.
+/// A panel title in the comic display face, led by a pink ink tick.
+pub fn panel_title(title: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(6.0))
+                .h(px(18.0))
+                .rounded(px(3.0))
+                .bg(theme::primary())
+                .border(px(1.5))
+                .border_color(theme::border()),
+        )
+        .child(
+            div()
+                .font(fonts::display_font())
+                .text_size(px(BODY))
+                .text_color(theme::text_color())
+                .child(title.into()),
+        )
+}
+
 pub fn section_header(
     title: impl Into<SharedString>,
     desc: impl Into<SharedString>,
@@ -270,12 +309,7 @@ pub fn section_header(
         .flex()
         .flex_col()
         .gap(px(4.0))
-        .child(
-            div()
-                .text_size(px(BODY))
-                .text_color(theme::text_color())
-                .child(title.into()),
-        )
+        .child(panel_title(title))
         .child(
             div()
                 .text_size(px(SMALL))
@@ -295,12 +329,7 @@ pub fn section_header_inline(
         .items_center()
         .justify_between()
         .w_full()
-        .child(
-            div()
-                .text_size(px(BODY))
-                .text_color(theme::text_color())
-                .child(title.into()),
-        )
+        .child(panel_title(title))
         .child(right)
 }
 
@@ -336,12 +365,15 @@ pub fn chip(label: impl Into<SharedString>, color: Rgba) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .px(px(9.0))
+        .px(px(10.0))
         .py(px(4.0))
-        .rounded(px(12.0))
+        .rounded(px(14.0))
         .bg(theme::chip_bg(color))
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .font(fonts::display_font())
         .text_size(px(theme::scaled_font(20.0)))
-        .text_color(color)
+        .text_color(theme::text_color())
         .child(label.into())
 }
 
@@ -432,7 +464,7 @@ pub fn font_row(
         } else {
             theme::row_bg()
         })
-        .border(px(1.0))
+        .border(px(theme::BORDER_SM))
         .border_color(theme::subtle_border())
         .rounded(px(theme::RADIUS_SM))
         .cursor_pointer()
@@ -494,13 +526,15 @@ fn status_box_shape(accent: Rgba) -> Div {
         .flex()
         .items_center()
         .h(px(34.0))
-        .px(px(12.0))
-        .rounded(px(6.0))
+        .px(px(14.0))
+        .rounded(px(theme::RADIUS_SM))
         .bg(accent)
-        .border(px(1.0))
-        .border_color(accent)
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .shadow(theme::shadow_sm())
         .overflow_hidden()
         .text_ellipsis()
+        .font(fonts::display_font())
         .text_size(px(theme::scaled_font(23.0)))
         .text_color(theme::white())
 }
@@ -511,12 +545,15 @@ pub fn metric_pill(label: impl Into<SharedString>, value: usize, color: Rgba) ->
     div()
         .flex()
         .items_center()
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(5.0))
-        .rounded(px(12.0))
+        .rounded(px(14.0))
         .bg(theme::chip_bg(color))
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .font(fonts::display_font())
         .text_size(px(theme::scaled_font(25.0)))
-        .text_color(color)
+        .text_color(theme::text_color())
         .child(format!("{label} {value}"))
 }
 
@@ -525,12 +562,15 @@ pub fn pill_text(text: impl Into<SharedString>, color: Rgba) -> impl IntoElement
     div()
         .flex()
         .items_center()
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(5.0))
-        .rounded(px(12.0))
+        .rounded(px(14.0))
         .bg(theme::chip_bg(color))
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .font(fonts::display_font())
         .text_size(px(theme::scaled_font(25.0)))
-        .text_color(color)
+        .text_color(theme::text_color())
         .child(text.into())
 }
 
@@ -546,7 +586,7 @@ pub fn progress_bar(value: f32, message: impl Into<SharedString>) -> impl IntoEl
         .h(px(34.0))
         .rounded(px(theme::RADIUS_SM))
         .bg(theme::field_bg())
-        .border(px(1.0))
+        .border(px(theme::BORDER_SM))
         .border_color(theme::border())
         .overflow_hidden()
         .child(
@@ -569,6 +609,7 @@ pub fn progress_bar(value: f32, message: impl Into<SharedString>) -> impl IntoEl
                 .items_center()
                 .justify_center()
                 .text_size(px(theme::scaled_font(22.0)))
+                .font_weight(FontWeight::BOLD)
                 .text_color(theme::text_color())
                 .child(message),
         )
@@ -617,7 +658,14 @@ pub fn color_setting(
                 .trigger(dot)
                 .child(color_picker_panel(id, picker, color, none, cx)),
         )
-        .child(div().w(px(100.0)).child(Input::new(input)))
+        .child(
+            div().w(px(100.0)).child(
+                Input::new(input)
+                    .border(px(theme::BORDER_SM))
+                    .border_color(theme::border())
+                    .rounded(px(theme::RADIUS_SM)),
+            ),
+        )
 }
 
 /// A form input at the 20px text the Export and Monitor fields use.
@@ -630,13 +678,23 @@ pub fn color_setting(
 /// pre-edit underline fall outside (worse at 2x DPI). `Large` is 44px with 10px
 /// of padding, 22px of content, which holds both.
 pub fn form_input(state: &Entity<InputState>) -> Input {
-    Input::new(state).with_size(Size::Large).text_size(px(20.0))
+    Input::new(state)
+        .with_size(Size::Large)
+        .text_size(px(20.0))
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .rounded(px(theme::RADIUS_MD))
+        .shadow(theme::shadow_sm())
 }
 
 /// The default-size form input, for the fields that carry interface-size text
 /// (parallel count, font search).
 pub fn form_input_compact(state: &Entity<InputState>) -> Input {
     Input::new(state)
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .rounded(px(theme::RADIUS_SM))
+        .shadow(theme::shadow_sm())
 }
 
 /// The shared dot both colour settings use: a round swatch that opens the
@@ -677,7 +735,7 @@ impl IntoElement for ColorDot {
         let ring = if self.selected {
             theme::primary()
         } else {
-            swatch_edge(color).into()
+            theme::border().into()
         };
         div()
             .id(self.id)
@@ -685,7 +743,7 @@ impl IntoElement for ColorDot {
             .h(px(26.0))
             .rounded_full()
             .bg(color)
-            .border(px(if self.selected { 2.0 } else { 1.0 }))
+            .border(px(if self.selected { 3.0 } else { 2.0 }))
             .border_color(ring)
             .cursor_pointer()
             .hover(|style| style.border_color(theme::primary()))

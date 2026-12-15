@@ -11,11 +11,67 @@ use std::sync::Mutex;
 
 static ACTIVE: Mutex<Option<Font>> = Mutex::new(None);
 
+/// The display face the comic skin uses for headings, tabs, buttons and the
+/// window title: a hand-lettered comic face when one is installed, otherwise
+/// the regular UI face.
+static DISPLAY_FAMILY: Mutex<Option<SharedString>> = Mutex::new(None);
+
 /// Remembers the face the window is drawn in, so pieces GPUI paints outside the
 /// view tree — the kit's tooltips — can use the same one.
 pub fn remember(font: Font) {
     if let Ok(mut active) = ACTIVE.lock() {
         *active = Some(font);
+    }
+}
+
+/// Faces that read as comic lettering, in the order to try them.
+const DISPLAY_CANDIDATES: [&str; 4] = ["Comic Sans MS", "Comic Neue", "Ink Free", "Segoe Print"];
+
+/// The family the comic headings are drawn in: the first comic face installed,
+/// or `fallback` when the system has none.
+pub fn display_family(installed: &[String], fallback: &str) -> SharedString {
+    DISPLAY_CANDIDATES
+        .into_iter()
+        .find(|name| installed.iter().any(|font| font == name))
+        .unwrap_or(fallback)
+        .to_string()
+        .into()
+}
+
+/// Remembers the display family for the pieces that ask for it without owning
+/// the installed-font list (the shared components).
+pub fn remember_display(family: SharedString) {
+    if let Ok(mut display) = DISPLAY_FAMILY.lock() {
+        *display = Some(family);
+    }
+}
+
+/// The font the comic headings and controls use, keeping the UI font's Han
+/// fallback chain so Chinese text in a heading still lands on the chosen Han
+/// face.
+pub fn display_font() -> Font {
+    let family = DISPLAY_FAMILY
+        .lock()
+        .ok()
+        .and_then(|display| display.clone())
+        .unwrap_or_else(|| SharedString::from("Comic Sans MS"));
+    let fallbacks = ACTIVE
+        .lock()
+        .ok()
+        .and_then(|active| active.as_ref().and_then(|font| font.fallbacks.clone()));
+    Font {
+        family,
+        fallbacks,
+        ..Default::default()
+    }
+}
+
+/// The same display face in bold italic, for the window's wordmark.
+pub fn display_logo_font() -> Font {
+    Font {
+        weight: FontWeight::BOLD,
+        style: FontStyle::Italic,
+        ..display_font()
     }
 }
 
