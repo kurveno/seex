@@ -11,10 +11,16 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Both columns get the same minimum height — the space the central
+        // area gives a page — so the bottom edge of the left panels lines up
+        // with the bottom edge of the About panel. Their last panels stretch to
+        // fill it, and if either column grows (font picker open) both grow.
+        let available = (window.viewport_size().height.as_f32() - 210.0).max(420.0);
         let left = div()
             .flex()
             .flex_col()
             .flex_1()
+            .min_h(px(available))
             .gap(px(10.0))
             .child(self.preferences_panel(cx))
             .child(self.fonts_panel(window, cx));
@@ -22,6 +28,7 @@ impl SeexUi {
             .flex()
             .flex_col()
             .flex_1()
+            .min_h(px(available))
             .gap(px(10.0))
             .child(self.about_panel(cx));
 
@@ -37,7 +44,6 @@ impl SeexUi {
                 div()
                     .flex()
                     .flex_row()
-                    .items_start()
                     .w_full()
                     .gap(px(18.0))
                     .child(left)

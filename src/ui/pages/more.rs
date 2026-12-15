@@ -327,6 +327,6 @@ impl SeexUi {
             );
         }
 
-        components::section(body).into_any_element()
+        components::section_fill(body).into_any_element()
     }
 }
