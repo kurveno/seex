@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use gpui::*;
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_component::input::{InputEvent, InputState, TextareaState};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{InteractiveElementExt as _, Root, Theme as KitTheme, ThemeMode};
 
 use crate::config::{AppConfig, ExportConfig, MonitorConfig};
@@ -247,13 +247,8 @@ pub struct SeexUi {
     pub donation_aspect: f32,
     pub page: Page,
     pub pin_on_top: bool,
-    /// Collect page: manual-import box, BOM path/language settings and the
-    /// clipboard history drawer, each collapsed until its toggle is clicked.
-    pub show_manual_import: bool,
-    pub show_bom_settings: bool,
+    /// Collect page: the clipboard history drawer is shown.
     pub show_history: bool,
-    /// Export page: the advanced settings (colours, toggles, Cadence paths).
-    pub show_advanced: bool,
     /// Set while the comic title bar has the pointer pressed, so the first
     /// motion turns into a window drag.
     title_drag: bool,
@@ -283,8 +278,8 @@ pub struct SeexUi {
     color_sync: [bool; 2],
     pub manual_import_text: String,
     pub manual_import_status: Option<ManualImportStatus>,
-    /// The manual-import box on the Monitor page.
-    pub import_input: Entity<TextareaState>,
+    /// The manual-import box on the Collect page.
+    pub import_input: Entity<InputState>,
     /// One text box per [`InputSlot`], created the first time a page asks for
     /// it so the constructor need not know every field up front.
     inputs: HashMap<InputSlot, Entity<InputState>>,
@@ -562,9 +557,29 @@ impl SeexUi {
         });
 
         let import_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder(locale::t("Example: C2040, C42", "示例：C2040, C42"))
+            InputState::new(window, cx).placeholder(locale::t(
+                "Paste IDs like C2040, C42 — Enter imports",
+                "粘贴编号（如 C2040, C42），回车导入",
+            ))
         });
+        // Enter in the import box imports the ids straight away: one less
+        // button to click for the common paste-and-go case.
+        let import_subscription = cx.subscribe_in(
+            &import_input,
+            window,
+            |this, _input, event: &InputEvent, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        ..
+                    }
+                ) {
+                    this.import_ids(window, cx);
+                    cx.notify();
+                }
+            },
+        );
 
         let (donation_code, donation_aspect) = load_donation(
             include_bytes!("../../assets/donate/donation_code.png").to_vec(),
@@ -594,10 +609,7 @@ impl SeexUi {
             donation_aspect,
             page: Page::Monitor,
             pin_on_top: false,
-            show_manual_import: false,
-            show_bom_settings: false,
             show_history: false,
-            show_advanced: false,
             title_drag: false,
             window_region: None,
             show_matched: true,
@@ -622,7 +634,7 @@ impl SeexUi {
             import_input,
             inputs: HashMap::new(),
             _input_subscriptions: Vec::new(),
-            _subscriptions: Vec::new(),
+            _subscriptions: vec![import_subscription],
             file_dialog_tx,
             file_dialog_rx,
             file_dialog_running: false,
@@ -1263,7 +1275,10 @@ impl SeexUi {
     pub fn refresh_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.import_input.update(cx, |state, cx| {
             state.set_placeholder(
-                locale::t("Example: C2040, C42", "示例：C2040, C42"),
+                locale::t(
+                    "Paste IDs like C2040, C42 — Enter imports",
+                    "粘贴编号（如 C2040, C42），回车导入",
+                ),
                 window,
                 cx,
             );

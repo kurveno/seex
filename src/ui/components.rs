@@ -252,11 +252,6 @@ pub fn section(body: impl IntoElement) -> impl IntoElement {
     panel(0.0, body)
 }
 
-/// The same panel pinned to the height the neighbouring column settles at.
-pub fn section_with_min_height(min_height: f32, body: impl IntoElement) -> impl IntoElement {
-    panel(min_height, body)
-}
-
 /// The same panel stretched to fill what is left of a column, for the one panel
 /// on a page whose content grows — the Export page keeps its failed ids in one
 /// and the History page its log.

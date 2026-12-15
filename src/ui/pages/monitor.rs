@@ -1,13 +1,13 @@
-//! The Collect page (`监听`): capture bar, clipboard history drawer, the
-//! matched-components list as the hero, and the collapsible manual import / BOM
-//! settings with the “next: export” action.
+//! The Collect page (`收集`): capture bar, clipboard history drawer, the
+//! matched-components list as the hero, the always-visible BOM path/language
+//! row and manual-import input in the footer, and the primary “next: export”
+//! action.
 //!
-//! The page is laid out for the normal workflow — copy LCSC part numbers from
-//! the store and watch them land in the list — so the list takes all the height
-//! the window gives it and the rare controls fold away until asked for.
+//! Everything the user needs for the common path is visible without a click:
+//! nothing important is folded behind a toggle. Only the history drawer — a
+//! view of past clipboard text — opens on request.
 
 use gpui::*;
-use gpui_component::input::Textarea;
 
 use crate::ui::app::{
     FileDialogKind, HintArea, InputSlot, ManualImportStatus, Page, SeexUi, copy_to_clipboard,
@@ -18,7 +18,18 @@ use crate::ui::{components, fonts, locale, theme};
 const BODY: f32 = 20.0;
 const SMALL: f32 = 14.0;
 const HISTORY_LIST_HEIGHT: f32 = 170.0;
-const MANUAL_IMPORT_HEIGHT: f32 = 120.0;
+const COMPACT_LABEL_WIDTH: f32 = 92.0;
+
+fn compact_label(label: impl Into<SharedString>) -> Div {
+    div()
+        .w(px(COMPACT_LABEL_WIDTH))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .text_size(px(BODY))
+        .text_color(theme::muted())
+        .child(label.into())
+}
 
 impl SeexUi {
     pub(crate) fn monitor_page(
@@ -37,9 +48,6 @@ impl SeexUi {
 
         if self.show_history {
             page = page.child(self.history_panel(cx));
-        }
-        if self.show_manual_import {
-            page = page.child(self.manual_import_panel(window, cx));
         }
 
         page = page
@@ -61,6 +69,21 @@ impl SeexUi {
         } else {
             (locale::t("● Paused", "● 已暂停"), theme::danger())
         };
+        let status_text: SharedString = match &self.manual_import_status {
+            Some(ManualImportStatus::Imported(count)) => match locale::lang() {
+                crate::ui::locale::Lang::En => format!("Imported {count} unique ID(s).").into(),
+                crate::ui::locale::Lang::Zh => format!("已导入 {count} 个唯一 ID。").into(),
+            },
+            Some(ManualImportStatus::NoIds) => {
+                locale::t("No LCSC component IDs found.", "未找到立创元件 ID。").into()
+            }
+            None => locale::t(
+                "Copy an LCSC part number and it lands in the list below.",
+                "复制立创商城的器件编号，会自动进入下方的匹配列表。",
+            )
+            .into(),
+        };
+
         components::section(
             div()
                 .flex()
@@ -104,10 +127,7 @@ impl SeexUi {
                         .flex_1()
                         .text_size(px(SMALL))
                         .text_color(theme::muted())
-                        .child(locale::t(
-                            "Copy an LCSC part number and it lands in the list below.",
-                            "复制立创商城的器件编号，会自动进入下方的匹配列表。",
-                        )),
+                        .child(status_text),
                 )
                 .child(components::hint(
                     components::button(
@@ -275,89 +295,10 @@ impl SeexUi {
         .into_any_element()
     }
 
-    /// The collapsed-by-default manual import: a small textarea for pasting or
-    /// typing LCSC ids.
-    fn manual_import_panel(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let status = match &self.manual_import_status {
-            Some(ManualImportStatus::Imported(count)) => Some(format!(
-                "{} {}",
-                count,
-                locale::t("unique ID(s) imported.", "个唯一 ID 已导入。")
-            )),
-            Some(ManualImportStatus::NoIds) => {
-                Some(locale::t("No LCSC component IDs found.", "未找到立创元件 ID。").to_string())
-            }
-            None => None,
-        };
-
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .gap(px(12.0))
-                    .child(components::panel_title(locale::t(
-                        "Manual import",
-                        "手动导入",
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(components::button(
-                                "import-ids",
-                                locale::t("Import IDs", "导入 ID"),
-                                true,
-                                cx.listener(|this, _event: &ClickEvent, window, cx| {
-                                    this.import_ids(window, cx);
-                                }),
-                            ))
-                            .child(components::button(
-                                "close-manual-import",
-                                locale::t("Close", "收起"),
-                                true,
-                                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                                    this.show_manual_import = false;
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                div().w_full().h(px(MANUAL_IMPORT_HEIGHT)).child(
-                    Textarea::new(&self.import_input)
-                        .h(px(MANUAL_IMPORT_HEIGHT))
-                        .text_size(px(22.0))
-                        .font_weight(FontWeight::BOLD)
-                        .border(px(theme::BORDER_SM))
-                        .border_color(theme::border())
-                        .rounded(px(theme::RADIUS_MD))
-                        .shadow(theme::shadow_sm()),
-                ),
-            );
-        if let Some(status) = status {
-            body = body.child(
-                div()
-                    .text_size(px(BODY))
-                    .text_color(theme::muted())
-                    .child(status),
-            );
-        }
-        components::section(body).into_any_element()
-    }
-
-    /// The matched list, filling the rest of the page, with its toolbar above.
+    /// The matched list, filling the remaining height, with its toolbar above
+    /// and the BOM path/language row always visible underneath.
     fn matched_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (items, bom_running, bom_result) = self
+        let (items, bom_running, bom_result, bom_language) = self
             .state
             .lock()
             .map(|state| {
@@ -365,6 +306,7 @@ impl SeexUi {
                     state.matched.clone(),
                     state.bom_running,
                     state.bom_last_result.clone(),
+                    state.bom_language.clone(),
                 )
             })
             .unwrap_or_default();
@@ -577,75 +519,25 @@ impl SeexUi {
         }
         body = body.child(list);
 
-        // BOM settings (path + metadata language) fold away under the list.
+        // BOM settings are always visible in one compact row: save path,
+        // browse and metadata language. No toggle needed.
+        let path_input = self.input(InputSlot::MatchedPath, window, cx);
         body = body.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .w_full()
-                .gap(px(12.0))
+                .gap(px(10.0))
+                .child(compact_label(locale::t("BOM path:", "BOM 路径:")))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(components::form_input(&path_input)),
+                )
                 .child(components::hint(
-                    components::small_button(
-                        "toggle-bom-settings",
-                        match (locale::lang(), self.show_bom_settings) {
-                            (crate::ui::locale::Lang::En, false) => {
-                                "BOM settings (path / language) ▾"
-                            }
-                            (crate::ui::locale::Lang::En, true) => {
-                                "BOM settings (path / language) ▴"
-                            }
-                            (crate::ui::locale::Lang::Zh, false) => "BOM 设置（路径 / 语言）▾",
-                            (crate::ui::locale::Lang::Zh, true) => "BOM 设置（路径 / 语言）▴",
-                        }
-                        .to_string(),
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            this.show_bom_settings = !this.show_bom_settings;
-                            cx.notify();
-                        }),
-                    ),
-                    locale::t(
-                        "Change the BOM file path and metadata language",
-                        "修改 BOM 文件路径与元数据语言",
-                    ),
-                    HintArea::StatusBar,
-                    cx,
-                )),
-        );
-        if self.show_bom_settings {
-            body = body.child(self.bom_settings_rows(window, cx));
-        }
-
-        components::section_fill(body).into_any_element()
-    }
-
-    /// BOM export path + metadata language, the two settings the BOM buttons
-    /// use.
-    fn bom_settings_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let bom_language = self
-            .state
-            .lock()
-            .map(|state| state.bom_language.clone())
-            .unwrap_or_default();
-        let path_input = self.input(InputSlot::MatchedPath, window, cx);
-
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(components::fixed_label(locale::t(
-                        "BOM export path:",
-                        "BOM 导出路径:",
-                    )))
-                    .child(div().flex_1().child(components::form_input(&path_input)))
-                    .child(components::button(
+                    components::button(
                         "browse-save-csv",
                         locale::t("Browse", "浏览"),
                         true,
@@ -653,87 +545,83 @@ impl SeexUi {
                             this.start_file_dialog(FileDialogKind::SaveCsv, cx);
                             cx.notify();
                         }),
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(components::fixed_label(locale::t(
-                        "Metadata language:",
-                        "元数据语言:",
-                    )))
-                    .child(components::selectable(
-                        "bom-chinese",
-                        locale::t("Chinese", "中文"),
-                        bom_language != "english",
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            if let Ok(mut state) = this.state.lock() {
-                                state.set_bom_language("chinese".to_string());
-                            }
-                            this.mark_config_dirty();
-                            cx.notify();
-                        }),
-                    ))
-                    .child(components::selectable(
-                        "bom-english",
-                        locale::t("English", "英文"),
-                        bom_language == "english",
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            if let Ok(mut state) = this.state.lock() {
-                                state.set_bom_language("english".to_string());
-                            }
-                            this.mark_config_dirty();
-                            cx.notify();
-                        }),
-                    )),
-            )
+                    ),
+                    locale::t(
+                        "Choose where the BOM file is saved",
+                        "选择 BOM 文件的保存位置",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
+                ))
+                .child(compact_label(locale::t("Metadata:", "元数据:")))
+                .child(components::selectable(
+                    "bom-chinese",
+                    locale::t("Chinese", "中文"),
+                    bom_language != "english",
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            state.set_bom_language("chinese".to_string());
+                        }
+                        this.mark_config_dirty();
+                        cx.notify();
+                    }),
+                ))
+                .child(components::selectable(
+                    "bom-english",
+                    locale::t("English", "英文"),
+                    bom_language == "english",
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            state.set_bom_language("english".to_string());
+                        }
+                        this.mark_config_dirty();
+                        cx.notify();
+                    }),
+                )),
+        );
+
+        components::section_fill(body).into_any_element()
     }
 
-    /// The bottom line: the manual-import toggle/reveal and the primary “next:
-    /// export” action.
+    /// The bottom line: the always-visible manual-import box (Enter imports)
+    /// and the primary “next: export” action.
     fn collect_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let count = self
             .state
             .lock()
             .map(|state| state.matched.len())
             .unwrap_or(0);
+        let import_input = &self.import_input;
         div()
             .flex()
             .flex_row()
             .items_center()
             .w_full()
             .flex_shrink_0()
-            .gap(px(12.0))
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(components::form_input(import_input)),
+            )
             .child(components::hint(
                 components::button(
-                    "toggle-manual-import",
-                    match (locale::lang(), self.show_manual_import) {
-                        (crate::ui::locale::Lang::En, false) => {
-                            "＋ Manual import / paste IDs ▾".to_string()
-                        }
-                        (crate::ui::locale::Lang::En, true) => "Manual import ▴".to_string(),
-                        (crate::ui::locale::Lang::Zh, false) => {
-                            "＋ 手动导入 / 粘贴编号 ▾".to_string()
-                        }
-                        (crate::ui::locale::Lang::Zh, true) => "手动导入 ▴".to_string(),
-                    },
+                    "import-ids",
+                    locale::t("Import IDs", "导入 ID"),
                     true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.show_manual_import = !this.show_manual_import;
+                    cx.listener(|this, _event: &ClickEvent, window, cx| {
+                        this.import_ids(window, cx);
                         cx.notify();
                     }),
                 ),
                 locale::t(
-                    "Paste or type LCSC part numbers to add them by hand",
-                    "粘贴或输入立创编号，手动添加到列表",
+                    "Add the LCSC ids typed or pasted in the box (Enter also imports)",
+                    "导入输入框中的立创编号（按回车也可以）",
                 ),
                 HintArea::StatusBar,
                 cx,
             ))
-            .child(div().flex_1())
             .child(components::hint(
                 components::primary_button(
                     "next-export",
@@ -768,7 +656,7 @@ impl SeexUi {
             .into_any_element()
     }
 
-    fn import_ids(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn import_ids(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.import_input.read(cx).value().to_string();
         let count = self
             .state

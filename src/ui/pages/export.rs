@@ -129,16 +129,19 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
+        let mut page = div()
             .flex()
             .flex_col()
             .w_full()
             .h_full()
             .min_h(px(0.0))
             .gap(px(10.0))
-            .child(self.export_run_panel(cx))
-            .child(self.failed_ids_panel(cx))
-            .child(self.export_settings_panel(window, cx))
+            .child(self.export_run_panel(cx));
+        // Only show the failures panel when there is something in it.
+        if !self.last_failed_ids().is_empty() {
+            page = page.child(self.failed_ids_panel(cx));
+        }
+        page.child(self.export_settings_panel(window, cx))
             .into_any_element()
     }
 
@@ -150,56 +153,48 @@ impl SeexUi {
     fn failed_ids_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ids = self.last_failed_ids();
         let count = ids.len();
-        let accent = if count > 0 {
-            theme::danger()
-        } else {
-            theme::muted()
-        };
+        let accent = theme::danger();
 
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .w_full()
-            .child(components::panel_title(locale::t("Failed IDs", "失败 ID")))
-            .child(components::count_chip(count, accent))
-            .child(div().flex_1())
-            .child(components::button(
-                "copy-failed-ids",
-                locale::t("Copy IDs", "复制 ID"),
-                count > 0,
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.copy_failed_ids(cx);
-                }),
-            ));
-
-        let mut body = div().flex().flex_col().gap(px(8.0)).w_full().child(header);
-
-        if ids.is_empty() {
-            body = body.child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
-                locale::t("Nothing failed in the last export.", "上次导出没有失败项。"),
-            ));
-        } else {
-            body = body.child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
-                locale::t(
-                    "Components the last export could not write.",
-                    "上次导出未能写入的元件。",
-                ),
-            ));
-            let mut chips = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
-            for id in &ids {
-                chips = chips.child(components::chip(id.clone(), theme::danger()));
-            }
-            body = body.child(
-                div()
-                    .id("failed-ids-scroll")
-                    .w_full()
-                    .h(px(88.0))
-                    .overflow_y_scroll()
-                    .child(chips),
-            );
+        let mut body = div().flex().flex_col().gap(px(8.0)).w_full().child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .w_full()
+                .child(components::panel_title(locale::t("Failed IDs", "失败 ID")))
+                .child(components::count_chip(count, accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child(locale::t(
+                            "Components the last export could not write.",
+                            "上次导出未能写入的元件。",
+                        )),
+                )
+                .child(components::button(
+                    "copy-failed-ids",
+                    locale::t("Copy IDs", "复制 ID"),
+                    count > 0,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.copy_failed_ids(cx);
+                    }),
+                )),
+        );
+        let mut chips = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
+        for id in &ids {
+            chips = chips.child(components::chip(id.clone(), theme::danger()));
         }
+        body = body.child(
+            div()
+                .id("failed-ids-scroll")
+                .w_full()
+                .max_h(px(72.0))
+                .overflow_y_scroll()
+                .child(chips),
+        );
 
         components::section(body).into_any_element()
     }
@@ -265,35 +260,86 @@ impl SeexUi {
             output_path.clone()
         };
 
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .gap(px(12.0))
-                    .child(components::panel_title(locale::t(
-                        "Export EDA libraries",
-                        "导出 EDA 库",
-                    )))
-                    .child(components::metric_pill(
-                        locale::t("Ready", "待导出"),
-                        matched_count,
-                        theme::primary(),
-                    )),
-            )
-            .child(
-                div()
-                    .text_size(px(BODY))
-                    .text_color(theme::muted())
-                    .child(format!("{target_label}  ·  {folder}")),
-            );
+        // One compact row: title + count and the target/path summary on the
+        // left, the primary Export button on the right.
+        let mut body = div().flex().flex_col().w_full().gap(px(8.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(components::panel_title(locale::t(
+                                    "Export EDA libraries",
+                                    "导出 EDA 库",
+                                )))
+                                .child(components::metric_pill(
+                                    locale::t("Ready", "待导出"),
+                                    matched_count,
+                                    theme::primary(),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(SMALL))
+                                .text_color(theme::muted())
+                                .text_ellipsis()
+                                .child(format!("{target_label}  ·  {folder}")),
+                        ),
+                )
+                .child(components::hint(
+                    components::primary_button(
+                        "export-library",
+                        if running {
+                            locale::t("Running...", "运行中...")
+                        } else {
+                            locale::t("Export Library", "导出库")
+                        },
+                        matched_count > 0 && !running && !unbound,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_export();
+                            cx.notify();
+                        }),
+                    ),
+                    if matched_count == 0 {
+                        locale::t(
+                            "Collect at least one LCSC part number first",
+                            "请先收集至少一个立创编号",
+                        )
+                    } else if unbound {
+                        locale::t("Bind the Cadence folder first", "请先绑定 Cadence 目录")
+                    } else {
+                        locale::t(
+                            "Export the matched parts with these settings",
+                            "按当前设置导出已匹配的元件",
+                        )
+                    },
+                    HintArea::StatusBar,
+                    cx,
+                )),
+        );
+
+        if let Some((current, total, message)) = progress {
+            let value = if total > 0 {
+                current as f32 / total as f32
+            } else {
+                0.0
+            };
+            body = body.child(components::progress_bar(value, message));
+        }
 
         if let Some(result) = &result {
             let metrics = metric_values(result);
@@ -324,13 +370,12 @@ impl SeexUi {
             if !output_path.trim().is_empty() {
                 let path = output_path.clone();
                 metric_row = metric_row.child(components::hint(
-                    components::button(
+                    components::small_button(
                         "open-export-folder",
                         locale::t("Open folder", "打开输出目录"),
-                        true,
-                        cx.listener(move |_this, _event: &ClickEvent, _window, _cx| {
+                        move |_event: &ClickEvent, _window, _cx: &mut gpui::App| {
                             open_folder(&path);
-                        }),
+                        },
                     ),
                     locale::t(
                         "Open the output folder in the file manager",
@@ -342,54 +387,6 @@ impl SeexUi {
             }
             body = body.child(metric_row);
         }
-
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .w_full()
-            .gap(px(12.0));
-        if let Some((current, total, message)) = progress {
-            let value = if total > 0 {
-                current as f32 / total as f32
-            } else {
-                0.0
-            };
-            row = row.child(components::progress_bar(value, message));
-        } else {
-            row = row.child(div().flex_1());
-        }
-        row = row.child(components::hint(
-            components::primary_button(
-                "export-library",
-                if running {
-                    locale::t("Running...", "运行中...")
-                } else {
-                    locale::t("Export Library", "导出库")
-                },
-                matched_count > 0 && !running && !unbound,
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.start_export();
-                    cx.notify();
-                }),
-            ),
-            if matched_count == 0 {
-                locale::t(
-                    "Collect at least one LCSC part number first",
-                    "请先收集至少一个立创编号",
-                )
-            } else if unbound {
-                locale::t("Bind the Cadence folder first", "请先绑定 Cadence 目录")
-            } else {
-                locale::t(
-                    "Export the matched parts with these settings",
-                    "按当前设置导出已匹配的元件",
-                )
-            },
-            HintArea::StatusBar,
-            cx,
-        ));
-        body = body.child(row);
 
         if let Some(reason) = result.as_deref().and_then(failure_reason) {
             body = body.child(
@@ -1030,7 +1027,7 @@ impl SeexUi {
             ))
             .child(target_row);
 
-        if self.show_advanced && target != "kicad" && target != "cadence" {
+        if target != "kicad" && target != "cadence" {
             // The fill can be "no colour", so its palette leads with the
             // candidate for that; the stroke always has a colour.
             let no_fill = components::none_color_candidate(
@@ -1081,7 +1078,7 @@ impl SeexUi {
             .child(toggles);
 
         if target == "cadence" {
-            body = self.cadence_rows(body, scope_row, div(), window, cx);
+            body = self.cadence_rows(body, scope_row, toggles_row, window, cx);
         } else {
             body = body
                 .child(
@@ -1132,7 +1129,8 @@ impl SeexUi {
                                 .w(px(80.0))
                                 .child(components::form_input_compact(&parallel_input)),
                         ),
-                );
+                )
+                .child(toggles_row);
         }
 
         // The explanation for a toggle sits directly under the row, where it is
@@ -1148,39 +1146,6 @@ impl SeexUi {
             }
             _ => div().into_any_element(),
         };
-        let advanced_label = if self.show_advanced {
-            locale::t("Hide advanced options ▴", "隐藏高级选项 ▴")
-        } else {
-            locale::t("Advanced options ▾", "高级选项 ▾")
-        };
-        body = body.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .w_full()
-                .gap(px(12.0))
-                .child(components::hint(
-                    components::button(
-                        "toggle-advanced",
-                        advanced_label,
-                        true,
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            this.show_advanced = !this.show_advanced;
-                            cx.notify();
-                        }),
-                    ),
-                    locale::t(
-                        "Colors, export toggles and Cadence paths",
-                        "颜色、导出开关与 Cadence 路径",
-                    ),
-                    HintArea::StatusBar,
-                    cx,
-                )),
-        );
-        if self.show_advanced {
-            body = body.child(toggles_row);
-        }
         body = body.child(div().h(px(34.0)).w_full().child(hint));
 
         components::section_fill(

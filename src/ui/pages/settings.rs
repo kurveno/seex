@@ -16,7 +16,7 @@ impl SeexUi {
             .flex_col()
             .flex_1()
             .gap(px(10.0))
-            .child(self.preferences_panel(window, cx))
+            .child(self.preferences_panel(cx))
             .child(self.fonts_panel(window, cx));
         let right = div()
             .flex()

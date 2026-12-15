@@ -35,11 +35,7 @@ fn row_label(label: impl Into<SharedString>) -> Div {
 
 impl SeexUi {
     /// Appearance: the six themes, the interface language and keep-on-top.
-    pub(crate) fn preferences_panel(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(crate) fn preferences_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = div().flex().flex_col().w_full().gap(px(10.0));
         for row in PRESETS.chunks(3) {
             let mut line = div().flex().flex_row().w_full().gap(px(10.0));
