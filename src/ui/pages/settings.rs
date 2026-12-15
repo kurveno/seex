@@ -11,26 +11,19 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let columns = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .gap(px(18.0))
-            .child(div().flex_1().child(self.preferences_panel(cx)))
-            .child(div().flex_1().child(self.updates_panel(cx)));
-
-        let mut page = div()
+        let left = div()
             .flex()
             .flex_col()
-            .w_full()
+            .flex_1()
             .gap(px(10.0))
-            .child(columns)
-            .child(self.language_panel(window, cx))
+            .child(self.preferences_panel(window, cx))
             .child(self.fonts_panel(window, cx));
-
-        if self.show_donate {
-            page = page.child(self.donation_row());
-        }
+        let right = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(10.0))
+            .child(self.about_panel(cx));
 
         div()
             .id("settings-scroll")
@@ -40,7 +33,16 @@ impl SeexUi {
             .h_full()
             .min_h(px(0.0))
             .overflow_y_scroll()
-            .child(page)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .w_full()
+                    .gap(px(18.0))
+                    .child(left)
+                    .child(right),
+            )
             .into_any_element()
     }
 }

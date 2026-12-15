@@ -10,7 +10,8 @@ use gpui::*;
 use gpui_component::input::Textarea;
 
 use crate::ui::app::{
-    FileDialogKind, InputSlot, ManualImportStatus, Page, SeexUi, copy_to_clipboard, first_line,
+    FileDialogKind, HintArea, InputSlot, ManualImportStatus, Page, SeexUi, copy_to_clipboard,
+    first_line,
 };
 use crate::ui::{components, fonts, locale, theme};
 
@@ -108,27 +109,35 @@ impl SeexUi {
                             "复制立创商城的器件编号，会自动进入下方的匹配列表。",
                         )),
                 )
-                .child(components::button(
-                    "toggle-history",
-                    match locale::lang() {
-                        crate::ui::locale::Lang::En => {
-                            format!(
-                                "History ({history}) {}",
-                                if self.show_history { "▴" } else { "▾" }
-                            )
-                        }
-                        crate::ui::locale::Lang::Zh => {
-                            format!(
-                                "历史 ({history}) {}",
-                                if self.show_history { "▴" } else { "▾" }
-                            )
-                        }
-                    },
-                    true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.show_history = !this.show_history;
-                        cx.notify();
-                    }),
+                .child(components::hint(
+                    components::button(
+                        "toggle-history",
+                        match locale::lang() {
+                            crate::ui::locale::Lang::En => {
+                                format!(
+                                    "History ({history}) {}",
+                                    if self.show_history { "▴" } else { "▾" }
+                                )
+                            }
+                            crate::ui::locale::Lang::Zh => {
+                                format!(
+                                    "历史 ({history}) {}",
+                                    if self.show_history { "▴" } else { "▾" }
+                                )
+                            }
+                        },
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.show_history = !this.show_history;
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Show what the clipboard monitor has seen",
+                        "查看剪贴板监听到的内容",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
                 )),
         )
         .into_any_element()
@@ -576,19 +585,31 @@ impl SeexUi {
                 .items_center()
                 .w_full()
                 .gap(px(12.0))
-                .child(components::small_button(
-                    "toggle-bom-settings",
-                    match (locale::lang(), self.show_bom_settings) {
-                        (crate::ui::locale::Lang::En, false) => "BOM settings (path / language) ▾",
-                        (crate::ui::locale::Lang::En, true) => "BOM settings (path / language) ▴",
-                        (crate::ui::locale::Lang::Zh, false) => "BOM 设置（路径 / 语言）▾",
-                        (crate::ui::locale::Lang::Zh, true) => "BOM 设置（路径 / 语言）▴",
-                    }
-                    .to_string(),
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.show_bom_settings = !this.show_bom_settings;
-                        cx.notify();
-                    }),
+                .child(components::hint(
+                    components::small_button(
+                        "toggle-bom-settings",
+                        match (locale::lang(), self.show_bom_settings) {
+                            (crate::ui::locale::Lang::En, false) => {
+                                "BOM settings (path / language) ▾"
+                            }
+                            (crate::ui::locale::Lang::En, true) => {
+                                "BOM settings (path / language) ▴"
+                            }
+                            (crate::ui::locale::Lang::Zh, false) => "BOM 设置（路径 / 语言）▾",
+                            (crate::ui::locale::Lang::Zh, true) => "BOM 设置（路径 / 语言）▴",
+                        }
+                        .to_string(),
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.show_bom_settings = !this.show_bom_settings;
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Change the BOM file path and metadata language",
+                        "修改 BOM 文件路径与元数据语言",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
                 )),
         );
         if self.show_bom_settings {
@@ -686,38 +707,63 @@ impl SeexUi {
             .w_full()
             .flex_shrink_0()
             .gap(px(12.0))
-            .child(components::button(
-                "toggle-manual-import",
-                match (locale::lang(), self.show_manual_import) {
-                    (crate::ui::locale::Lang::En, false) => {
-                        "＋ Manual import / paste IDs ▾".to_string()
-                    }
-                    (crate::ui::locale::Lang::En, true) => "Manual import ▴".to_string(),
-                    (crate::ui::locale::Lang::Zh, false) => "＋ 手动导入 / 粘贴编号 ▾".to_string(),
-                    (crate::ui::locale::Lang::Zh, true) => "手动导入 ▴".to_string(),
-                },
-                true,
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.show_manual_import = !this.show_manual_import;
-                    cx.notify();
-                }),
+            .child(components::hint(
+                components::button(
+                    "toggle-manual-import",
+                    match (locale::lang(), self.show_manual_import) {
+                        (crate::ui::locale::Lang::En, false) => {
+                            "＋ Manual import / paste IDs ▾".to_string()
+                        }
+                        (crate::ui::locale::Lang::En, true) => "Manual import ▴".to_string(),
+                        (crate::ui::locale::Lang::Zh, false) => {
+                            "＋ 手动导入 / 粘贴编号 ▾".to_string()
+                        }
+                        (crate::ui::locale::Lang::Zh, true) => "手动导入 ▴".to_string(),
+                    },
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.show_manual_import = !this.show_manual_import;
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Paste or type LCSC part numbers to add them by hand",
+                    "粘贴或输入立创编号，手动添加到列表",
+                ),
+                HintArea::StatusBar,
+                cx,
             ))
             .child(div().flex_1())
-            .child(components::primary_button(
-                "next-export",
-                match locale::lang() {
-                    crate::ui::locale::Lang::En => {
-                        format!("Next: export EDA libraries ({count}) →")
-                    }
-                    crate::ui::locale::Lang::Zh => {
-                        format!("下一步：导出 EDA 库 ({count}) →")
-                    }
+            .child(components::hint(
+                components::primary_button(
+                    "next-export",
+                    match locale::lang() {
+                        crate::ui::locale::Lang::En => {
+                            format!("Next: export EDA libraries ({count}) →")
+                        }
+                        crate::ui::locale::Lang::Zh => {
+                            format!("下一步：导出 EDA 库 ({count}) →")
+                        }
+                    },
+                    count > 0,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.page = Page::Export;
+                        cx.notify();
+                    }),
+                ),
+                if count > 0 {
+                    locale::t(
+                        "Go to the export page with this list",
+                        "带着当前匹配列表前往导出页",
+                    )
+                } else {
+                    locale::t(
+                        "Collect at least one LCSC part number first",
+                        "请先收集至少一个立创编号",
+                    )
                 },
-                count > 0,
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.page = Page::Export;
-                    cx.notify();
-                }),
+                HintArea::StatusBar,
+                cx,
             ))
             .into_any_element()
     }

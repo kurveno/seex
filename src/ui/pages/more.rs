@@ -1,26 +1,48 @@
-//! The More page: appearance preferences on the left, updates on the right, and
-//! the donation codes underneath when they are switched on.
+//! Settings panels: appearance (theme, language, keep-on-top) on the left, and
+//! about & updates (version, GitHub star, donation QR) on the right.
 //!
-//! Ported from `SeexApp::more_page` in `src/main.rs`. The language switch that
-//! used to live in the top bar is not here either: it moved to the Font page,
-//! next to the font pickers.
+//! The donation QR lives inside the About panel itself, right under its
+//! toggle, so turning it on shows the code where the pointer already is
+//! instead of at the bottom of a long page.
 
 use gpui::*;
 
 use crate::ui::app::{SeexUi, version_is_newer};
-use crate::ui::{components, locale, theme};
+use crate::ui::locale::{self, Lang};
+use crate::ui::{components, theme};
 
-const MORE_PANEL_HEIGHT: f32 = 300.0;
 const BODY: f32 = 20.0;
+const SMALL: f32 = 14.0;
+const DONATION_HEIGHT: f32 = 220.0;
+
+/// The repository users are sent to for the Star button.
+pub const REPO_URL: &str = "https://github.com/kurveno/seex";
 
 /// The six comic themes, from the collage art the skin is drawn from.
 const PRESETS: [(&str, &str, &str); 6] = theme::PRESETS;
 
+fn row_label(label: impl Into<SharedString>) -> Div {
+    div()
+        .w(px(84.0))
+        .h(px(40.0))
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .text_size(px(BODY))
+        .text_color(theme::muted())
+        .child(label.into())
+}
+
 impl SeexUi {
-    pub(crate) fn preferences_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mut grid = div().flex().flex_col().w_full().gap(px(12.0));
+    /// Appearance: the six themes, the interface language and keep-on-top.
+    pub(crate) fn preferences_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut grid = div().flex().flex_col().w_full().gap(px(10.0));
         for row in PRESETS.chunks(3) {
-            let mut line = div().flex().flex_row().w_full().gap(px(12.0));
+            let mut line = div().flex().flex_row().w_full().gap(px(10.0));
             for (id, en, zh) in row {
                 let id = *id;
                 line = line.child(components::theme_button(
@@ -39,16 +61,19 @@ impl SeexUi {
             grid = grid.child(line);
         }
 
-        components::section_with_min_height(
-            MORE_PANEL_HEIGHT,
+        let current = locale::lang();
+        components::section(
             div()
                 .flex()
                 .flex_col()
                 .w_full()
                 .gap(px(10.0))
                 .child(components::section_header(
-                    locale::t("Preferences", "偏好设置"),
-                    locale::t("Choose what seex displays.", "选择显示内容。"),
+                    locale::t("Appearance", "外观"),
+                    locale::t(
+                        "Theme, interface language and window behaviour.",
+                        "主题、界面语言与窗口行为。",
+                    ),
                 ))
                 .child(
                     div()
@@ -57,43 +82,74 @@ impl SeexUi {
                         .items_start()
                         .w_full()
                         .gap(px(12.0))
-                        .child(
-                            div()
-                                .w(px(72.0))
-                                .h(px(38.0))
-                                .flex()
-                                .items_center()
-                                .text_size(px(BODY))
-                                .text_color(theme::muted())
-                                .child(locale::t("Theme:", "主题:")),
-                        )
+                        .child(row_label(locale::t("Theme:", "主题:")))
                         .child(div().flex_1().child(grid)),
                 )
-                .child(components::selectable(
-                    "toggle-pin",
-                    locale::t("Keep window on top", "窗口置顶"),
-                    self.pin_on_top,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.pin_on_top = !this.pin_on_top;
-                        crate::ui::app::set_always_on_top(this.pin_on_top);
-                        cx.notify();
-                    }),
-                ))
-                .child(components::selectable(
-                    "toggle-donate",
-                    locale::t("Show the donation code", "显示赞助二维码"),
-                    self.show_donate,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.show_donate = !this.show_donate;
-                        this.mark_config_dirty();
-                        cx.notify();
-                    }),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .gap(px(10.0))
+                        .child(row_label(locale::t("Language:", "语言:")))
+                        .child(components::selectable(
+                            "lang-en",
+                            "English",
+                            current == Lang::En,
+                            cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                                locale::set_lang(Lang::En);
+                                this.refresh_placeholders(window, cx);
+                                this.mark_config_dirty();
+                                cx.notify();
+                            }),
+                        ))
+                        .child(components::selectable(
+                            "lang-zh",
+                            "中文",
+                            current == Lang::Zh,
+                            cx.listener(move |this, _event: &ClickEvent, window, cx| {
+                                locale::set_lang(Lang::Zh);
+                                this.refresh_placeholders(window, cx);
+                                this.mark_config_dirty();
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .w_full()
+                        .gap(px(10.0))
+                        .child(row_label(locale::t("Window:", "窗口:")))
+                        .child(components::hint(
+                            components::selectable(
+                                "toggle-pin",
+                                locale::t("Keep on top", "窗口置顶"),
+                                self.pin_on_top,
+                                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                                    this.pin_on_top = !this.pin_on_top;
+                                    crate::ui::app::set_always_on_top(this.pin_on_top);
+                                    cx.notify();
+                                }),
+                            ),
+                            locale::t(
+                                "Keep the seex window above other windows",
+                                "让 seex 窗口始终显示在其他窗口之上",
+                            ),
+                            crate::ui::app::HintArea::StatusBar,
+                            cx,
+                        )),
+                ),
         )
         .into_any_element()
     }
 
-    pub(crate) fn updates_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// About & updates: version check, the GitHub star button and the donation
+    /// QR right under its toggle.
+    pub(crate) fn about_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let update = self
             .update_state
             .lock()
@@ -106,8 +162,11 @@ impl SeexUi {
             .w_full()
             .gap(px(10.0))
             .child(components::section_header(
-                locale::t("Updates", "更新"),
-                locale::t("Keep seex up to date", "检查 seex 是否有新版本"),
+                locale::t("About & updates", "关于与更新"),
+                locale::t(
+                    "Version, repository and ways to support seex.",
+                    "版本、仓库以及支持 seex 的方式。",
+                ),
             ))
             .child(
                 div()
@@ -115,16 +174,18 @@ impl SeexUi {
                     .flex_row()
                     .items_center()
                     .flex_wrap()
+                    .w_full()
                     .gap(px(12.0))
                     .text_size(px(BODY))
                     .text_color(theme::text_color())
                     .child(format!(
                         "{}: {}",
-                        locale::t("Current version", "当前版本"),
+                        locale::t("Version", "当前版本"),
                         env!("CARGO_PKG_VERSION")
                     ))
                     .child(if update.checking {
                         div()
+                            .text_size(px(BODY))
                             .text_color(theme::muted())
                             .child(locale::t("Checking...", "检查中..."))
                             .into_any_element()
@@ -255,24 +316,73 @@ impl SeexUi {
             }
         }
 
-        components::section_with_min_height(MORE_PANEL_HEIGHT, body).into_any_element()
-    }
+        // GitHub repository + star button.
+        body = body.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .w_full()
+                .gap(px(12.0))
+                .child(components::button(
+                    "github-star",
+                    locale::t("★ Star on GitHub", "★ GitHub 点个 Star"),
+                    true,
+                    cx.listener(|_this, _event: &ClickEvent, _window, cx| {
+                        cx.open_url(REPO_URL);
+                    }),
+                ))
+                .child(
+                    div()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child("github.com/kurveno/seex"),
+                ),
+        );
 
-    /// The donation code, centred under the panels at a fixed height. One image
-    /// carries both payment apps, so there is nothing to lay out side by side.
-    pub(crate) fn donation_row(&self) -> AnyElement {
-        const HEIGHT: f32 = 320.0;
-        div()
-            .flex()
-            .flex_row()
-            .items_start()
-            .justify_center()
-            .w_full()
-            .child(
-                img(self.donation_code.clone())
-                    .h(px(HEIGHT))
-                    .w(px(HEIGHT * self.donation_aspect)),
-            )
-            .into_any_element()
+        // Donation QR: the toggle and the code live together, so switching it
+        // on shows the code right where the user is looking.
+        body = body.child(components::hint(
+            components::selectable(
+                "toggle-donate",
+                locale::t("Show donation QR code", "显示赞助二维码"),
+                self.show_donate,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.show_donate = !this.show_donate;
+                    this.mark_config_dirty();
+                    cx.notify();
+                }),
+            ),
+            locale::t(
+                "Show or hide the donation QR code right here",
+                "在这里显示或隐藏赞助二维码",
+            ),
+            crate::ui::app::HintArea::StatusBar,
+            cx,
+        ));
+        if self.show_donate {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .w_full()
+                    .gap(px(6.0))
+                    .child(
+                        img(self.donation_code.clone())
+                            .h(px(DONATION_HEIGHT))
+                            .w(px(DONATION_HEIGHT * self.donation_aspect)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(SMALL))
+                            .text_color(theme::muted())
+                            .child(locale::t("Scan to support seex", "扫码支持 seex")),
+                    ),
+            );
+        }
+
+        components::section(body).into_any_element()
     }
 }

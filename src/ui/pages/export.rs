@@ -323,13 +323,21 @@ impl SeexUi {
             }
             if !output_path.trim().is_empty() {
                 let path = output_path.clone();
-                metric_row = metric_row.child(components::button(
-                    "open-export-folder",
-                    locale::t("Open folder", "打开输出目录"),
-                    true,
-                    cx.listener(move |_this, _event: &ClickEvent, _window, _cx| {
-                        open_folder(&path);
-                    }),
+                metric_row = metric_row.child(components::hint(
+                    components::button(
+                        "open-export-folder",
+                        locale::t("Open folder", "打开输出目录"),
+                        true,
+                        cx.listener(move |_this, _event: &ClickEvent, _window, _cx| {
+                            open_folder(&path);
+                        }),
+                    ),
+                    locale::t(
+                        "Open the output folder in the file manager",
+                        "在文件管理器中打开输出目录",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
                 ));
             }
             body = body.child(metric_row);
@@ -351,18 +359,35 @@ impl SeexUi {
         } else {
             row = row.child(div().flex_1());
         }
-        row = row.child(components::primary_button(
-            "export-library",
-            if running {
-                locale::t("Running...", "运行中...")
+        row = row.child(components::hint(
+            components::primary_button(
+                "export-library",
+                if running {
+                    locale::t("Running...", "运行中...")
+                } else {
+                    locale::t("Export Library", "导出库")
+                },
+                matched_count > 0 && !running && !unbound,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.start_export();
+                    cx.notify();
+                }),
+            ),
+            if matched_count == 0 {
+                locale::t(
+                    "Collect at least one LCSC part number first",
+                    "请先收集至少一个立创编号",
+                )
+            } else if unbound {
+                locale::t("Bind the Cadence folder first", "请先绑定 Cadence 目录")
             } else {
-                locale::t("Export Library", "导出库")
+                locale::t(
+                    "Export the matched parts with these settings",
+                    "按当前设置导出已匹配的元件",
+                )
             },
-            matched_count > 0 && !running && !unbound,
-            cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                this.start_export();
-                cx.notify();
-            }),
+            HintArea::StatusBar,
+            cx,
         ));
         body = body.child(row);
 
@@ -1135,14 +1160,22 @@ impl SeexUi {
                 .items_center()
                 .w_full()
                 .gap(px(12.0))
-                .child(components::button(
-                    "toggle-advanced",
-                    advanced_label,
-                    true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.show_advanced = !this.show_advanced;
-                        cx.notify();
-                    }),
+                .child(components::hint(
+                    components::button(
+                        "toggle-advanced",
+                        advanced_label,
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.show_advanced = !this.show_advanced;
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Colors, export toggles and Cadence paths",
+                        "颜色、导出开关与 Cadence 路径",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
                 )),
         );
         if self.show_advanced {

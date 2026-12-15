@@ -1430,19 +1430,6 @@ impl SeexUi {
                             .text_size(px(26.0))
                             .text_color(theme::white())
                             .child("seex"),
-                    )
-                    .child(
-                        div()
-                            .px(px(8.0))
-                            .py(px(2.0))
-                            .rounded(px(8.0))
-                            .bg(theme::accent())
-                            .border(px(2.0))
-                            .border_color(theme::border())
-                            .font(fonts::display_font())
-                            .text_size(px(13.0))
-                            .text_color(theme::text_color())
-                            .child(locale::t("seek and export", "seek and export")),
                     ),
             )
             .child(
@@ -1510,6 +1497,22 @@ impl SeexUi {
                     .child(self.nav_item(Page::Export, locale::t("Export", "导出"), cx))
                     .child(self.nav_item(Page::Settings, locale::t("Settings", "设置"), cx)),
             )
+            .child(components::hint(
+                components::button(
+                    "top-github",
+                    locale::t("★ Star on GitHub", "★ GitHub 点个 Star"),
+                    true,
+                    cx.listener(|_this, _event: &ClickEvent, _window, cx| {
+                        cx.open_url(crate::ui::pages::more::REPO_URL);
+                    }),
+                ),
+                locale::t(
+                    "Open github.com/kurveno/seex and leave a star",
+                    "打开 github.com/kurveno/seex 并点个 Star",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ))
     }
 
     fn nav_item(&mut self, page: Page, label: &'static str, cx: &mut Context<Self>) -> AnyElement {

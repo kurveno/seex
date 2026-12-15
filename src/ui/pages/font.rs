@@ -11,65 +11,11 @@ use gpui::*;
 use crate::ui::app::{InputSlot, SeexUi};
 use crate::ui::components;
 use crate::ui::fonts::{self, FontSlot};
-use crate::ui::locale::{self, Lang};
+use crate::ui::locale;
 
 const PICKER_HEIGHT: f32 = 260.0;
 
 impl SeexUi {
-    /// The language switch, which used to sit in the top bar.
-    pub(crate) fn language_panel(
-        &mut self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let current = locale::lang();
-        components::section(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .gap(px(10.0))
-                .child(components::section_header(
-                    locale::t("Language", "语言"),
-                    locale::t(
-                        "The interface language. Hover text follows it too.",
-                        "界面语言，悬停提示同样跟随。",
-                    ),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.0))
-                        .child(components::fixed_label(locale::t("Language:", "语言:")))
-                        .child(components::selectable(
-                            "lang-en",
-                            "English",
-                            current == Lang::En,
-                            cx.listener(move |this, _event: &ClickEvent, window, cx| {
-                                locale::set_lang(Lang::En);
-                                this.refresh_placeholders(window, cx);
-                                this.mark_config_dirty();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(components::selectable(
-                            "lang-zh",
-                            "中文",
-                            current == Lang::Zh,
-                            cx.listener(move |this, _event: &ClickEvent, window, cx| {
-                                locale::set_lang(Lang::Zh);
-                                this.refresh_placeholders(window, cx);
-                                this.mark_config_dirty();
-                                cx.notify();
-                            }),
-                        )),
-                ),
-        )
-        .into_any_element()
-    }
-
     pub(crate) fn fonts_panel(
         &mut self,
         window: &mut Window,
