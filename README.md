@@ -1,6 +1,12 @@
 <div align="center">
-  <img src="assets/icons/seex.svg" alt="seex Logo" width="200"/>
+  <img src="assets/icons/seex.svg" alt="seex logo" width="160"/>
 </div>
+
+<h1 align="center">seex</h1>
+
+<p align="center">
+  <b>批量导出立创商城元件为 Altium Designer / KiCad / Cadence 可用格式的桌面工具</b>
+</p>
 
 <div align="center">
 
@@ -14,9 +20,7 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
-**seex** 是一个批量导出立创商城元件为 Altium Designer（AD）、KiCad、Cadence（OrCAD Capture / Allegro）可用格式的桌面工具。
-
-## ✨ 功能特性 && 🔄 工作流
+## ✨ 功能与工作流
 
 <div align="center">
   <img src="imgs/workflow-zh.svg" alt="npnp/seex 工作流：立创商城编号 → seex / npnp → KiCad、Altium、Cadence" width="900"/>
@@ -25,33 +29,38 @@
 ## 📸 界面预览
 
 <details>
-  <summary>seex 界面预览（点击展开）</summary>
+  <summary><b>seex 界面预览（点击展开）</b></summary>
 
-<table>
+<table align="center">
   <tr>
-    <td><img src="imgs/seex_layout/zh/1.png" width="600" /></td>
-    <td><img src="imgs/seex_layout/zh/2.png" width="600" /></td>
-    <td><img src="imgs/seex_layout/zh/3.png" width="600" /></td>
+    <td align="center"><a href="imgs/seex_layout/zh/1.png"><img src="imgs/seex_layout/zh/1.png" alt="收集页" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/2.png"><img src="imgs/seex_layout/zh/2.png" alt="导出页" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/3.png"><img src="imgs/seex_layout/zh/3.png" alt="设置页" width="280" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>收集</sub></td>
+    <td align="center"><sub>导出</sub></td>
+    <td align="center"><sub>设置</sub></td>
   </tr>
 </table>
 
 </details>
 
-### 导出示例
+## 🧩 导出示例
 
 <details>
   <summary>KiCad 符号与封装示例</summary>
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_1.png" alt="KiCad 符号与封装示例 1" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_2.png" alt="KiCad 符号与封装示例 2" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_3.png" alt="KiCad 符号与封装示例 3" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_1.png" alt="KiCad 符号与封装示例 1" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_2.png" alt="KiCad 符号与封装示例 2" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_3.png" alt="KiCad 符号与封装示例 3" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_4.png" alt="KiCad 符号与封装示例 4" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_5.png" alt="KiCad 符号与封装示例 5" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_6.png" alt="KiCad 符号与封装示例 6" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_4.png" alt="KiCad 符号与封装示例 4" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_5.png" alt="KiCad 符号与封装示例 5" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_6.png" alt="KiCad 符号与封装示例 6" width="280" /></td>
   </tr>
 </table>
 
@@ -62,14 +71,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/kicad/3d_models/SOT-89-3.png" alt="SOT-89-3" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/TSSOP-20.png" alt="TSSOP-20" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/QFN-80.png" alt="QFN-80" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOT-89-3.png" alt="SOT-89-3" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/TSSOP-20.png" alt="TSSOP-20" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/QFN-80.png" alt="QFN-80" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/kicad/3d_models/SOIC-8.png" alt="SOIC-8" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/SOIC-14.png" alt="SOIC-14" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/LQFP-48.png" alt="LQFP-48" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOIC-8.png" alt="SOIC-8" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOIC-14.png" alt="SOIC-14" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/LQFP-48.png" alt="LQFP-48" width="280" /></td>
   </tr>
 </table>
 
@@ -80,14 +89,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/ad/sch_3d/2N2222AU.png" alt="2N2222AU" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/CH32V003F4P6.png" alt="CH32V003F4P6" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/ESP32-S31NRV16.png" alt="ESP32-S31NRV16" width="420" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/2N2222AU.png" alt="2N2222AU" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/CH32V003F4P6.png" alt="CH32V003F4P6" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/ESP32-S31NRV16.png" alt="ESP32-S31NRV16" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/ad/sch_3d/NE555DR.png" alt="NE555DR" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/SN74HC04DR.png" alt="SN74HC04DR" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/STM32F103C8T6.png" alt="STM32F103C8T6" width="420" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/NE555DR.png" alt="NE555DR" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/SN74HC04DR.png" alt="SN74HC04DR" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/STM32F103C8T6.png" alt="STM32F103C8T6" width="280" /></td>
   </tr>
 </table>
 
@@ -98,14 +107,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/ad/pcd/sot89-3.png" alt="sot89-3" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/tssop-20.png" alt="tssop-20" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/qfn-80.png" alt="qfn-80" width="420" /></td>
+    <td><img src="imgs/showcase/ad/pcd/sot89-3.png" alt="sot89-3" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/tssop-20.png" alt="tssop-20" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/qfn-80.png" alt="qfn-80" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/ad/pcd/soic-8.png" alt="soic-8" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/soic-14.png" alt="soic-14" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/lqfp-48.png" alt="lqfp-48" width="420" /></td>
+    <td><img src="imgs/showcase/ad/pcd/soic-8.png" alt="soic-8" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/soic-14.png" alt="soic-14" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/lqfp-48.png" alt="lqfp-48" width="280" /></td>
   </tr>
 </table>
 
@@ -123,7 +132,7 @@
   <img src="imgs/family-zh.svg" alt="npnp/seex 家族树：nlbn 已停止维护，npnp 与 seex 仍在维护" width="900"/>
 </div>
 
-部分吐槽：
+### 💬 一点吐槽
 
 <div align="center">
   <img src="imgs/grumble-zh.svg" alt="一点小吐槽：市面上多了许多“相似”项目，但换皮售卖基础工具真的太没品了" width="900"/>
@@ -139,27 +148,19 @@
 
 以下排名不分先后，仅按照软件开发时的时间线进行排序。
 
-### 参考
+### 📚 参考
 
-- [`easyeda2kicad`](https://github.com/uPesy/easyeda2kicad.py)@[uPesy](https://github.com/uPesy)
-  - 虽然只支持 `KiCad`，但也给了我一部分灵感，这是一个很优秀的工具，市面上 `KiCad` 相关的 `easyeda` 导入插件，绝大多数都是在这个工具的基础上进行开发的。
-- `IPC-7352(2023)` https://dokumen.pub/qdownload/ipc-7352-generic-guideline-for-land-pattern-design.html
-  - 用于 `3D` 模型重建。
+- [`easyeda2kicad`](https://github.com/uPesy/easyeda2kicad.py)@[uPesy](https://github.com/uPesy) — 虽然只支持 `KiCad`，但给了我一部分灵感；市面上绝大多数 `KiCad` 的 `easyeda` 导入插件都是基于它开发的。
+- [`IPC-7352(2023)`](https://dokumen.pub/qdownload/ipc-7352-generic-guideline-for-land-pattern-design.html) — 用于 `3D` 模型重建。
 
-### 致谢
+### 💛 感谢
 
-- 菊猫大佬
-  - 赠送给我一部分 `TOKEN`，虽然也自费购买了一部分，但是最后算下来也属于半买半送了，那个时候 `opus 4.6` 还很好用，猛蹬 `opus 4.6`，实现了很多功能，打下了好的基础。
-- `emoji` 老弟@[z217-cpu](https://github.com/z217-cpu)
-  - 帮忙测试了多平台兼容性，从项目伊始直至现在都一直在帮我测试，非常感谢！
-- `🐏🐏`@[Cloud-Lightning](https://github.com/Cloud-Lightning)
-  - 曾在多个项目里使用 `seex`，并且给了我非常多的实用建议，非常感谢！
-- `c大佬`@[linHx54](https://github.com/linHx54)
-  - 为软件提供了导出 `Cadence` 的支持；同时还提供了 `3D` 模型的重建功能，`3D` 模型不再附带云纹或者文字 `Logo`；非常感谢！
-- 微信 `1` 群和 `2` 群的所有群友
-  - 并没有反感我在该群里发布 `seex` 和 `npnp` 的更新事宜，相反却十分捧场，非常感谢！
-- 所有用户
-  - 如果没有你们的下载与 `star`，可能这个项目会被我搁置，非常感谢！
+- **菊猫大佬** — 赠送给我一部分 `TOKEN`；虽然也自费购买了一部分，但是最后算下来也属于半买半送了。那个时候 `opus 4.6` 还很好用，猛蹬 `opus 4.6`，实现了很多功能，打下了好的基础。
+- [**emoji 老弟**](https://github.com/z217-cpu) — 帮忙测试了多平台兼容性，从项目伊始直至现在都一直在帮我测试，非常感谢！
+- [**🐏🐏**](https://github.com/Cloud-Lightning) — 曾在多个项目里使用 `seex`，并且给了我非常多的实用建议，非常感谢！
+- [**c大佬**](https://github.com/linHx54) — 为软件提供了导出 `Cadence` 的支持，同时还提供了 `3D` 模型的重建功能，`3D` 模型不再附带云纹或者文字 `Logo`；非常感谢！
+- **微信 `1` 群和 `2` 群的所有群友** — 并没有反感我在群里发布 `seex` 和 `npnp` 的更新事宜，相反却十分捧场，非常感谢！
+- **所有用户** — 如果没有你们的下载与 `star`，可能这个项目会被我搁置，非常感谢！
 
 ## 📄 许可证
 
@@ -168,10 +169,10 @@
 > [!NOTE]
 > 项目源码虽已完全公开，但请务必遵循 [LICENSE](LICENSE) 进行使用。
 
-## 版权声明
+## ©️ 版权声明
 
 `Altium`、`Altium Designer` 是 Altium Limited 的商标；`Cadence`、`OrCAD`、`Allegro` 是 Cadence Design Systems, Inc. 的商标；`立创商城`、`立创EDA`、`嘉立创` 是深圳嘉立创科技集团股份有限公司的商标。`KiCad` 是 KiCad 项目及其开发者社区的名称与标识，代码以 GPL 发布。本项目与上述公司及项目均无隶属或关联关系，相关名称仅用于说明兼容性。
 
-## Star History
+## ⭐ Star History
 
 [![Star History Chart](https://api.star-history.com/chart?repos=kurveno/seex&type=date&legend=top-left)](https://www.star-history.com/?repos=kurveno%2Fseex&type=date&legend=top-left)

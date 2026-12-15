@@ -1,6 +1,12 @@
 <div align="center">
-  <img src="assets/icons/seex.svg" alt="seex Logo" width="200"/>
+  <img src="assets/icons/seex.svg" alt="seex logo" width="160"/>
 </div>
+
+<h1 align="center">seex</h1>
+
+<p align="center">
+  <b>A desktop tool that batch-exports LCSC components into ready-to-use Altium Designer / KiCad / Cadence libraries</b>
+</p>
 
 <div align="center">
 
@@ -14,9 +20,7 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
-**seex** is a desktop tool that batch-exports LCSC components into formats that Altium Designer (AD), KiCad and Cadence (OrCAD Capture / Allegro) can use.
-
-## ✨ Features && 🔄 Workflow
+## ✨ Features & Workflow
 
 <div align="center">
   <img src="imgs/workflow.svg" alt="npnp/seex workflow: LCSC part numbers → seex / npnp → KiCad, Altium, Cadence" width="900"/>
@@ -25,33 +29,38 @@
 ## 📸 Screenshots
 
 <details>
-  <summary>seex GUI (click to expand)</summary>
+  <summary><b>seex GUI (click to expand)</b></summary>
 
-<table>
+<table align="center">
   <tr>
-    <td><img src="imgs/seex_layout/en/1.png" width="600" /></td>
-    <td><img src="imgs/seex_layout/en/2.png" width="600" /></td>
-    <td><img src="imgs/seex_layout/en/3.png" width="600" /></td>
+    <td align="center"><a href="imgs/seex_layout/en/1.png"><img src="imgs/seex_layout/en/1.png" alt="Collect page" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/2.png"><img src="imgs/seex_layout/en/2.png" alt="Export page" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/3.png"><img src="imgs/seex_layout/en/3.png" alt="Settings page" width="280" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Collect</sub></td>
+    <td align="center"><sub>Export</sub></td>
+    <td align="center"><sub>Settings</sub></td>
   </tr>
 </table>
 
 </details>
 
-### Export examples
+## 🧩 Export examples
 
 <details>
   <summary>KiCad symbol and footprint examples</summary>
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_1.png" alt="KiCad symbol and footprint example 1" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_2.png" alt="KiCad symbol and footprint example 2" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_3.png" alt="KiCad symbol and footprint example 3" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_1.png" alt="KiCad symbol and footprint example 1" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_2.png" alt="KiCad symbol and footprint example 2" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_3.png" alt="KiCad symbol and footprint example 3" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_4.png" alt="KiCad symbol and footprint example 4" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_5.png" alt="KiCad symbol and footprint example 5" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_6.png" alt="KiCad symbol and footprint example 6" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_4.png" alt="KiCad symbol and footprint example 4" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_5.png" alt="KiCad symbol and footprint example 5" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/sch_pcb/sch_pcb_6.png" alt="KiCad symbol and footprint example 6" width="280" /></td>
   </tr>
 </table>
 
@@ -62,14 +71,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/kicad/3d_models/SOT-89-3.png" alt="SOT-89-3" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/TSSOP-20.png" alt="TSSOP-20" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/QFN-80.png" alt="QFN-80" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOT-89-3.png" alt="SOT-89-3" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/TSSOP-20.png" alt="TSSOP-20" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/QFN-80.png" alt="QFN-80" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/kicad/3d_models/SOIC-8.png" alt="SOIC-8" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/SOIC-14.png" alt="SOIC-14" width="420" /></td>
-    <td><img src="imgs/showcase/kicad/3d_models/LQFP-48.png" alt="LQFP-48" width="420" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOIC-8.png" alt="SOIC-8" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/SOIC-14.png" alt="SOIC-14" width="280" /></td>
+    <td><img src="imgs/showcase/kicad/3d_models/LQFP-48.png" alt="LQFP-48" width="280" /></td>
   </tr>
 </table>
 
@@ -80,14 +89,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/ad/sch_3d/2N2222AU.png" alt="2N2222AU" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/CH32V003F4P6.png" alt="CH32V003F4P6" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/ESP32-S31NRV16.png" alt="ESP32-S31NRV16" width="420" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/2N2222AU.png" alt="2N2222AU" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/CH32V003F4P6.png" alt="CH32V003F4P6" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/ESP32-S31NRV16.png" alt="ESP32-S31NRV16" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/ad/sch_3d/NE555DR.png" alt="NE555DR" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/SN74HC04DR.png" alt="SN74HC04DR" width="420" /></td>
-    <td><img src="imgs/showcase/ad/sch_3d/STM32F103C8T6.png" alt="STM32F103C8T6" width="420" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/NE555DR.png" alt="NE555DR" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/SN74HC04DR.png" alt="SN74HC04DR" width="280" /></td>
+    <td><img src="imgs/showcase/ad/sch_3d/STM32F103C8T6.png" alt="STM32F103C8T6" width="280" /></td>
   </tr>
 </table>
 
@@ -98,14 +107,14 @@
 
 <table>
   <tr>
-    <td><img src="imgs/showcase/ad/pcd/sot89-3.png" alt="sot89-3" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/tssop-20.png" alt="tssop-20" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/qfn-80.png" alt="qfn-80" width="420" /></td>
+    <td><img src="imgs/showcase/ad/pcd/sot89-3.png" alt="sot89-3" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/tssop-20.png" alt="tssop-20" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/qfn-80.png" alt="qfn-80" width="280" /></td>
   </tr>
   <tr>
-    <td><img src="imgs/showcase/ad/pcd/soic-8.png" alt="soic-8" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/soic-14.png" alt="soic-14" width="420" /></td>
-    <td><img src="imgs/showcase/ad/pcd/lqfp-48.png" alt="lqfp-48" width="420" /></td>
+    <td><img src="imgs/showcase/ad/pcd/soic-8.png" alt="soic-8" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/soic-14.png" alt="soic-14" width="280" /></td>
+    <td><img src="imgs/showcase/ad/pcd/lqfp-48.png" alt="lqfp-48" width="280" /></td>
   </tr>
 </table>
 
@@ -123,7 +132,7 @@
   <img src="imgs/family.svg" alt="npnp/seex family tree: nlbn is retired, npnp and seex are still maintained" width="900"/>
 </div>
 
-A little grumbling:
+### 💬 A little grumbling
 
 <div align="center">
   <img src="imgs/grumble.svg" alt="A little grumbling: many “similar” projects appeared lately, but reskinning a basic tool for sale is tasteless" width="900"/>
@@ -139,27 +148,19 @@ A little grumbling:
 
 The entries are in no particular order; they follow the development timeline.
 
-### References
+### 📚 References
 
-- [`easyeda2kicad`](https://github.com/uPesy/easyeda2kicad.py)@[uPesy](https://github.com/uPesy)
-  - Although it only supports `KiCad`, it gave me some of the inspiration. It is an excellent tool, and the vast majority of EasyEDA import plugins for `KiCad` on the market are built on top of it.
-- `IPC-7352(2023)` https://dokumen.pub/qdownload/ipc-7352-generic-guideline-for-land-pattern-design.html
-  - Used for rebuilding the `3D` models.
+- [`easyeda2kicad`](https://github.com/uPesy/easyeda2kicad.py)@[uPesy](https://github.com/uPesy) — only supports `KiCad`, but it gave me part of the inspiration; the vast majority of `KiCad` EasyEDA import plugins on the market are built on top of it.
+- [`IPC-7352(2023)`](https://dokumen.pub/qdownload/ipc-7352-generic-guideline-for-land-pattern-design.html) — used for rebuilding the `3D` models.
 
-### Thanks
+### 💛 Thanks
 
-- 菊猫
-  - Gave me part of my `TOKEN`. I also paid for some of it myself, but in the end it worked out as roughly half bought and half donated. `opus 4.6` was still very good at the time, and I leaned on it heavily to implement a lot of features and lay a good foundation.
-- emoji老弟@[z217-cpu](https://github.com/z217-cpu)
-  - Helped me test multi-platform compatibility from the very start of the project until now; thank you very much!
-- 🐏🐏@[Cloud-Lightning](https://github.com/Cloud-Lightning)
-  - Has used `seex` in several projects and gave me a great deal of practical advice; thank you very much!
-- c大佬@[linHx54](https://github.com/linHx54)
-  - Provided the `Cadence` export support, and the `3D` model rebuild feature so that models no longer carry the cloud-pattern or text `Logo`; thank you very much!
-- Everyone in WeChat groups `1` and `2`
-  - They did not mind me posting `seex` and `npnp` updates in those groups; on the contrary, they were very supportive. Thank you very much!
-- All users
-  - Without your downloads and `star`s this project might have been shelved; thank you very much!
+- **菊猫** — gave me part of my `TOKEN`; I also paid for some of it myself, but in the end it worked out as roughly half bought and half donated. `opus 4.6` was still very good at the time, and I leaned on it heavily to implement a lot of features and lay a good foundation.
+- [**emoji 老弟**](https://github.com/z217-cpu) — helped me test multi-platform compatibility from the very start of the project until now; thank you very much!
+- [**🐏🐏**](https://github.com/Cloud-Lightning) — has used `seex` in several projects and gave me a great deal of practical advice; thank you very much!
+- [**c大佬**](https://github.com/linHx54) — provided the `Cadence` export support, and the `3D` model rebuild feature so that models no longer carry the cloud-pattern or text `Logo`; thank you very much!
+- **Everyone in WeChat groups `1` and `2`** — they did not mind me posting `seex` and `npnp` updates in those groups; on the contrary, they were very supportive. Thank you very much!
+- **All users** — without your downloads and `star`s this project might have been shelved; thank you very much!
 
 ## 📄 License
 
@@ -168,10 +169,10 @@ This project uses the custom **seex Non-Commercial Share-Alike License 1.0**: st
 > [!NOTE]
 > Although the source code is fully public, please follow the [LICENSE](LICENSE) when using this project.
 
-## Copyright Notice
+## ©️ Copyright Notice
 
 `Altium` and `Altium Designer` are trademarks of Altium Limited; `Cadence`, `OrCAD` and `Allegro` are trademarks of Cadence Design Systems, Inc.; `LCSC`, `LCEDA` and `JLC` are trademarks of Shenzhen JLC Technology Group Co., Ltd. `KiCad` is the name and mark of the KiCad project and its developer community, released under the GPL. This project is not affiliated with or endorsed by any of these companies or projects; the names are used only to describe compatibility.
 
-## Star History
+## ⭐ Star History
 
 [![Star History Chart](https://api.star-history.com/chart?repos=kurveno/seex&type=date&legend=top-left)](https://www.star-history.com/?repos=kurveno%2Fseex&type=date&legend=top-left)
