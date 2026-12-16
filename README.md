@@ -33,13 +33,15 @@
 
 <table align="center">
   <tr>
-    <td align="center"><a href="imgs/seex_layout/zh/1.png"><img src="imgs/seex_layout/zh/1.png" alt="收集页" width="280" /></a></td>
-    <td align="center"><a href="imgs/seex_layout/zh/2.png"><img src="imgs/seex_layout/zh/2.png" alt="导出页" width="280" /></a></td>
-    <td align="center"><a href="imgs/seex_layout/zh/3.png"><img src="imgs/seex_layout/zh/3.png" alt="设置页" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/1.png"><img src="imgs/seex_layout/zh/1.png" alt="收集页" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/2.png"><img src="imgs/seex_layout/zh/2.png" alt="导出页" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/3.png"><img src="imgs/seex_layout/zh/3.png" alt="库管理页" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/zh/4.png"><img src="imgs/seex_layout/zh/4.png" alt="设置页" width="210" /></a></td>
   </tr>
   <tr>
     <td align="center"><sub>收集</sub></td>
     <td align="center"><sub>导出</sub></td>
+    <td align="center"><sub>库管理</sub></td>
     <td align="center"><sub>设置</sub></td>
   </tr>
 </table>

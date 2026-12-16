@@ -33,13 +33,15 @@
 
 <table align="center">
   <tr>
-    <td align="center"><a href="imgs/seex_layout/en/1.png"><img src="imgs/seex_layout/en/1.png" alt="Collect page" width="280" /></a></td>
-    <td align="center"><a href="imgs/seex_layout/en/2.png"><img src="imgs/seex_layout/en/2.png" alt="Export page" width="280" /></a></td>
-    <td align="center"><a href="imgs/seex_layout/en/3.png"><img src="imgs/seex_layout/en/3.png" alt="Settings page" width="280" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/1.png"><img src="imgs/seex_layout/en/1.png" alt="Collect page" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/2.png"><img src="imgs/seex_layout/en/2.png" alt="Export page" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/3.png"><img src="imgs/seex_layout/en/3.png" alt="Libraries page" width="210" /></a></td>
+    <td align="center"><a href="imgs/seex_layout/en/4.png"><img src="imgs/seex_layout/en/4.png" alt="Settings page" width="210" /></a></td>
   </tr>
   <tr>
     <td align="center"><sub>Collect</sub></td>
     <td align="center"><sub>Export</sub></td>
+    <td align="center"><sub>Libraries</sub></td>
     <td align="center"><sub>Settings</sub></td>
   </tr>
 </table>
