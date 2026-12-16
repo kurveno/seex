@@ -1,1 +1,2 @@
+# Keep the Languages bar to Rust only: SVG artwork is not source code.
 *.svg linguist-detectable=false
