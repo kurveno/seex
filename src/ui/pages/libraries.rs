@@ -1192,6 +1192,16 @@ impl SeexUi {
                 .collect();
             let ids_count = parts_for_remove.len();
             let name = entry.name.clone();
+            let entry_key = entry.key.clone();
+            let removed_keys: BTreeSet<String> =
+                parts_for_remove.iter().map(|part| part.key()).collect();
+            let removed_ids: BTreeSet<String> = parts_for_remove
+                .iter()
+                .filter_map(|part| {
+                    let id = part.id.trim().to_ascii_uppercase();
+                    (!id.is_empty()).then_some(id)
+                })
+                .collect();
             Some(
                 div()
                     .flex()
@@ -1241,8 +1251,23 @@ impl SeexUi {
                                 &parts_for_remove,
                             ) {
                                 Ok(_) => {
-                                    this.library_catalog_loaded = false;
-                                    this.library_part_checked.clear();
+                                    // Update the open library in place; no full
+                                    // rescan, so the page and selection stay put.
+                                    if let Some(current) = this
+                                        .library_catalog
+                                        .iter_mut()
+                                        .find(|entry| entry.key == entry_key)
+                                    {
+                                        current
+                                            .parts
+                                            .retain(|part| !removed_keys.contains(&part.key()));
+                                        current.failed_ids.retain(|id| {
+                                            !removed_ids.contains(&id.trim().to_ascii_uppercase())
+                                        });
+                                        current.files.retain(|path| path.exists());
+                                    }
+                                    this.library_part_checked
+                                        .retain(|key| !removed_keys.contains(key));
                                     this.library_remove_confirm = false;
                                     this.show_toast_success(match locale::lang() {
                                         crate::ui::locale::Lang::En => format!(
