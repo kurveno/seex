@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::*;
+use gpui_component::scroll::ScrollableElement as _;
 
 use crate::library_catalog::{LibraryEntry, LibraryPart};
 use crate::ui::app::{FileDialogKind, HintArea, InputSlot, Page, SeexUi, copy_to_clipboard};
@@ -160,14 +161,27 @@ fn entry_matches(entry: &LibraryEntry, query: &str) -> bool {
         || entry.parts.iter().any(|part| part_matches(part, query))
 }
 
-fn chosen_ids(entry: &LibraryEntry, checked: &BTreeSet<String>) -> Vec<String> {
+fn chosen_parts<'a>(entry: &'a LibraryEntry, checked: &BTreeSet<String>) -> Vec<&'a LibraryPart> {
     if checked.is_empty() {
-        entry.part_ids()
+        entry.parts.iter().collect()
     } else {
-        let mut ids: Vec<String> = checked.iter().cloned().collect();
-        ids.sort();
-        ids
+        entry
+            .parts
+            .iter()
+            .filter(|part| checked.contains(&part.key()))
+            .collect()
     }
+}
+
+fn chosen_ids(entry: &LibraryEntry, checked: &BTreeSet<String>) -> Vec<String> {
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    for part in chosen_parts(entry, checked) {
+        let id = part.id.trim();
+        if !id.is_empty() {
+            ids.insert(id.to_ascii_uppercase());
+        }
+    }
+    ids.into_iter().collect()
 }
 
 fn location_text(entry: &LibraryEntry, root: &str) -> String {
@@ -409,7 +423,8 @@ impl SeexUi {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(6.0))
-            .overflow_y_scroll();
+            .pr(px(14.0))
+            .overflow_y_scrollbar();
 
         if entries.is_empty() {
             let message = if self.library_catalog.is_empty() {
@@ -702,8 +717,15 @@ impl SeexUi {
             .enumerate()
             .filter(|(_, part)| !has_match || part_matches(part, &query))
             .collect();
-        let selected_parts = self.library_part_checked.len();
         let checked = self.library_part_checked.clone();
+        let selected_parts = entry
+            .parts
+            .iter()
+            .filter(|part| checked.contains(&part.key()))
+            .count();
+        let has_ids = entry.parts.iter().any(|part| !part.id.trim().is_empty());
+        let id_width = 96.0_f32;
+        let name_width = if has_ids { 170.0_f32 } else { 240.0_f32 };
         let path_text = crate::monitor::normalize_path_string(&entry.directory.to_string_lossy());
         let read_only = entry.target == "cadence";
 
@@ -861,10 +883,17 @@ impl SeexUi {
                         cx.notify();
                     }),
                 ),
-                locale::t(
-                    "Copies the ticked parts (or all parts when none is ticked)",
-                    "复制勾选的编号（未勾选时复制全部）",
-                ),
+                if chosen.is_empty() {
+                    locale::t(
+                        "These components have no LCSC IDs to copy",
+                        "这些元件没有立创编号可复制",
+                    )
+                } else {
+                    locale::t(
+                        "Copies the ticked parts (or all parts when none is ticked)",
+                        "复制勾选的编号（未勾选时复制全部）",
+                    )
+                },
                 HintArea::StatusBar,
                 cx,
             ));
@@ -896,24 +925,27 @@ impl SeexUi {
                         cx.notify();
                     }),
                 ),
-                locale::t(
-                    "Put the ticked parts (or all) into the Collect list",
-                    "把勾选的（或全部）编号发到收集列表",
-                ),
+                if chosen.is_empty() {
+                    locale::t(
+                        "These components have no LCSC IDs to send",
+                        "这些元件没有立创编号可发送",
+                    )
+                } else {
+                    locale::t(
+                        "Put the ticked parts (or all) into the Collect list",
+                        "把勾选的（或全部）编号发到收集列表",
+                    )
+                },
                 HintArea::StatusBar,
                 cx,
             ));
         }
 
         // ---- parts table ----
-        let visible_ids: Vec<String> = visible_parts
-            .iter()
-            .map(|(_, part)| part.id.to_ascii_uppercase())
-            .filter(|id| !id.is_empty())
-            .collect();
+        let visible_keys: Vec<String> = visible_parts.iter().map(|(_, part)| part.key()).collect();
         let visible_all_selected =
-            !visible_ids.is_empty() && visible_ids.iter().all(|id| checked.contains(id));
-        let select_all_ids = visible_ids.clone();
+            !visible_keys.is_empty() && visible_keys.iter().all(|key| checked.contains(key));
+        let select_all_keys = visible_keys.clone();
         let mut table_header = div()
             .flex()
             .flex_row()
@@ -925,32 +957,35 @@ impl SeexUi {
                 "library-part-check-all",
                 visible_all_selected,
                 cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                    let all = select_all_ids
+                    let all = select_all_keys
                         .iter()
-                        .all(|id| this.library_part_checked.contains(id));
-                    for id in &select_all_ids {
+                        .all(|key| this.library_part_checked.contains(key));
+                    for key in &select_all_keys {
                         if all {
-                            this.library_part_checked.remove(id);
+                            this.library_part_checked.remove(key);
                         } else {
-                            this.library_part_checked.insert(id.clone());
+                            this.library_part_checked.insert(key.clone());
                         }
                     }
                     this.library_remove_confirm = false;
                     cx.notify();
                 }),
             ))
-            .child(
+            .child(if has_ids {
                 div()
-                    .w(px(96.0))
+                    .w(px(id_width))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .text_size(px(SMALL))
                     .text_color(theme::muted())
-                    .child(locale::t("ID", "编号")),
-            )
+                    .child(locale::t("ID", "编号"))
+                    .into_any_element()
+            } else {
+                div().into_any_element()
+            })
             .child(
                 div()
-                    .w(px(170.0))
+                    .w(px(name_width))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .text_size(px(SMALL))
@@ -1009,7 +1044,8 @@ impl SeexUi {
             .w_full()
             .flex_1()
             .min_h(px(0.0))
-            .overflow_y_scroll();
+            .pr(px(14.0))
+            .overflow_y_scrollbar();
         if visible_parts.is_empty() {
             rows = rows.child(components::empty_state(locale::t(
                 "No components in this library.",
@@ -1017,9 +1053,9 @@ impl SeexUi {
             )));
         }
         for (index, part) in &visible_parts {
-            let id_key = part.id.to_ascii_uppercase();
-            let part_checked = !id_key.is_empty() && checked.contains(&id_key);
-            let toggle_key = id_key.clone();
+            let row_key = part.key();
+            let part_checked = checked.contains(&row_key);
+            let toggle_key = row_key.clone();
             let mut row = div()
                 .flex()
                 .flex_row()
@@ -1044,30 +1080,37 @@ impl SeexUi {
                         cx.notify();
                     }),
                 ))
-                .child(
+                .child(if has_ids {
                     div()
-                        .w(px(96.0))
+                        .w(px(id_width))
                         .flex_shrink_0()
                         .text_size(px(BODY))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme::primary())
                         .overflow_hidden()
                         .text_ellipsis()
-                        .child(if part.id.is_empty() {
+                        .child(if part.id.trim().is_empty() {
                             "—".to_string()
                         } else {
                             part.id.clone()
-                        }),
-                )
+                        })
+                        .into_any_element()
+                } else {
+                    div().into_any_element()
+                })
                 .child(
                     div()
-                        .w(px(170.0))
+                        .w(px(name_width))
                         .flex_shrink_0()
                         .text_size(px(BODY))
                         .text_color(theme::text_color())
                         .overflow_hidden()
                         .text_ellipsis()
-                        .child(part.name.clone()),
+                        .child(if part.name.trim().is_empty() {
+                            "—".to_string()
+                        } else {
+                            part.name.clone()
+                        }),
                 )
                 .child(
                     div()
@@ -1090,8 +1133,13 @@ impl SeexUi {
 
         let confirm_bar = if self.library_remove_confirm && selected_parts > 0 && !read_only {
             let entry_for_remove = entry.clone();
-            let ids_for_remove: Vec<String> = checked.iter().cloned().collect();
-            let ids_count = ids_for_remove.len();
+            let parts_for_remove: Vec<LibraryPart> = entry
+                .parts
+                .iter()
+                .filter(|part| checked.contains(&part.key()))
+                .cloned()
+                .collect();
+            let ids_count = parts_for_remove.len();
             let name = entry.name.clone();
             Some(
                 div()
@@ -1114,7 +1162,7 @@ impl SeexUi {
                             .text_color(theme::text_color())
                             .child(match locale::lang() {
                                 crate::ui::locale::Lang::En => format!(
-                                    "Remove {} from {name}? Their symbol and footprint files are deleted from disk; this cannot be undone.",
+                                    "Remove {} from {name}? Their symbol and matching footprint files (if present) are deleted from disk; this cannot be undone.",
                                     count_components(ids_count)
                                 ),
                                 crate::ui::locale::Lang::Zh => format!(
@@ -1139,7 +1187,7 @@ impl SeexUi {
                         cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                             match crate::library_edit::remove_parts(
                                 &entry_for_remove,
-                                &ids_for_remove,
+                                &parts_for_remove,
                             ) {
                                 Ok(_) => {
                                     this.library_catalog_loaded = false;

@@ -222,6 +222,7 @@ pub fn apply_kit(cx: &mut App) {
         kit.radius_lg = px(theme::RADIUS_LG);
         kit.shadow = true;
         kit.font_size = px(20.0);
+        kit.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Always;
 
         let colors = &mut kit.colors;
         colors.background = paper;

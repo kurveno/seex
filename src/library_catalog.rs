@@ -74,6 +74,20 @@ pub struct LibraryPart {
     pub failed: bool,
 }
 
+impl LibraryPart {
+    /// Stable key for the UI's tick boxes. LCSC ids are enough when present;
+    /// libraries without ids (plain KiCad/Altium libraries) are selected by
+    /// their component name instead.
+    pub fn key(&self) -> String {
+        let id = self.id.trim();
+        if id.is_empty() {
+            format!("name:{}", self.name)
+        } else {
+            format!("id:{}", id.to_ascii_uppercase())
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LibraryEntry {
     /// Unique key for the UI (directory + library name).
@@ -310,6 +324,40 @@ fn copy_recursive(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
+fn part_from_row(
+    row: crate::library_tools::LibraryRow,
+    failed_set: &BTreeSet<String>,
+) -> LibraryPart {
+    let mut id = row.id.trim().to_string();
+    if id.is_empty() {
+        for key in [
+            "LCSC Part",
+            "LCSC",
+            "LCSC Part Number",
+            "Supplier Part Number 1",
+            "SEEX_COMPONENT_ID",
+            "NPNP_COMPONENT_ID",
+        ] {
+            if let Some(value) = row.properties.get(key).filter(|v| !v.trim().is_empty()) {
+                id = value.trim().to_string();
+                break;
+            }
+        }
+    }
+    if id.is_empty() {
+        if let Some(found) = crate::extract::extract_lcsc_ids(&row.name).first() {
+            id = found.clone();
+        }
+    }
+    let failed = failed_set.contains(&id.to_ascii_uppercase());
+    LibraryPart {
+        id,
+        name: row.name,
+        description: row.description,
+        failed,
+    }
+}
+
 fn inspect_parts(
     target: &str,
     files: &[PathBuf],
@@ -341,36 +389,36 @@ fn inspect_parts(
         if let Some(source) = source {
             if let Ok(inspection) = crate::library_tools::read_library(source) {
                 for row in inspection.rows {
-                    let mut id = row.id.trim().to_string();
-                    if id.is_empty() {
-                        for key in [
-                            "LCSC Part",
-                            "LCSC",
-                            "LCSC Part Number",
-                            "Supplier Part Number 1",
-                            "SEEX_COMPONENT_ID",
-                            "NPNP_COMPONENT_ID",
-                        ] {
-                            if let Some(value) =
-                                row.properties.get(key).filter(|v| !v.trim().is_empty())
-                            {
-                                id = value.trim().to_string();
-                                break;
-                            }
-                        }
-                    }
-                    if id.is_empty() {
-                        if let Some(found) = crate::extract::extract_lcsc_ids(&row.name).first() {
-                            id = found.clone();
-                        }
-                    }
-                    let failed = failed_set.contains(&id.to_ascii_uppercase());
-                    parts.push(LibraryPart {
-                        id,
-                        name: row.name,
-                        description: row.description,
-                        failed,
-                    });
+                    parts.push(part_from_row(row, &failed_set));
+                }
+            }
+        }
+    }
+
+    // Footprint-only KiCad libraries (.pretty without a .kicad_sym) still get
+    // a component list, one row per .kicad_mod, so they can be browsed and
+    // edited like any other library.
+    if parts.is_empty() && target == "kicad" {
+        let mut mod_files: Vec<PathBuf> = Vec::new();
+        for item in files {
+            if file_ext(item) != "pretty" || !item.is_dir() {
+                continue;
+            }
+            let Ok(read) = fs::read_dir(item) else {
+                continue;
+            };
+            for child in read.flatten() {
+                let path = child.path();
+                if path.is_file() && file_ext(&path) == "kicad_mod" {
+                    mod_files.push(path);
+                }
+            }
+        }
+        mod_files.sort();
+        for path in mod_files {
+            if let Ok(inspection) = crate::library_tools::read_library(&path) {
+                for row in inspection.rows {
+                    parts.push(part_from_row(row, &failed_set));
                 }
             }
         }

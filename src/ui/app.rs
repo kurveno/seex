@@ -1387,9 +1387,9 @@ impl SeexUi {
             .as_ref()
             .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key));
         if let Some(entry) = entry {
-            let ids: std::collections::BTreeSet<String> = entry.part_ids().into_iter().collect();
-            self.library_part_checked
-                .retain(|id| ids.contains(&id.to_ascii_uppercase()));
+            let keys: std::collections::BTreeSet<String> =
+                entry.parts.iter().map(|part| part.key()).collect();
+            self.library_part_checked.retain(|key| keys.contains(key));
         } else {
             self.library_part_checked.clear();
         }
