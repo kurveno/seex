@@ -1362,16 +1362,16 @@ impl SeexUi {
     /// stalls while a large tree of libraries is inspected.
     pub fn begin_library_scan(&mut self) {
         let folder = self.library_folder.trim().to_string();
-        self.library_catalog.clear();
-        self.library_selected = None;
-        self.library_checked.clear();
-        self.library_part_checked.clear();
-        self.library_remove_confirm = false;
         if folder.is_empty() {
+            self.library_catalog.clear();
+            self.library_selected = None;
+            self.library_checked.clear();
+            self.library_part_checked.clear();
+            self.library_remove_confirm = false;
+            self.library_merge_open = false;
             self.library_catalog_loaded = true;
             return;
         }
-        self.library_catalog_loaded = false;
         {
             let Ok(mut scan) = self.library_scan.lock() else {
                 return;
@@ -1383,6 +1383,13 @@ impl SeexUi {
             scan.folder = folder.clone();
             scan.entries.clear();
         }
+        self.library_catalog.clear();
+        self.library_selected = None;
+        self.library_checked.clear();
+        self.library_part_checked.clear();
+        self.library_remove_confirm = false;
+        self.library_merge_open = false;
+        self.library_catalog_loaded = false;
         let task = Arc::clone(&self.library_scan);
         std::thread::spawn(move || {
             let entries = crate::library_catalog::scan(&[folder.clone()]);
@@ -1396,20 +1403,24 @@ impl SeexUi {
         });
     }
 
-    /// Applies a finished background folder scan once.
+    /// Applies a finished background folder scan once. The catalog is only
+    /// cloned when a new scan actually finished, not on every UI tick.
     fn poll_library_scan(&mut self, cx: &mut Context<Self>) {
-        let task = self.library_scan.lock().ok().map(|task| task.clone());
-        let Some(task) = task else {
-            return;
+        let ready = {
+            let Ok(task) = self.library_scan.lock() else {
+                return;
+            };
+            if task.running
+                || task.version == self.library_scan_seen
+                || !task.folder.eq_ignore_ascii_case(self.library_folder.trim())
+            {
+                return;
+            }
+            (task.version, task.entries.clone())
         };
-        if task.running || task.version == self.library_scan_seen {
-            return;
-        }
-        self.library_scan_seen = task.version;
-        if !task.folder.eq_ignore_ascii_case(self.library_folder.trim()) {
-            return;
-        }
-        self.library_catalog = task.entries;
+        let (version, entries) = ready;
+        self.library_scan_seen = version;
+        self.library_catalog = entries;
         self.library_catalog_loaded = true;
         self.reconcile_library_selection();
         cx.notify();
@@ -1459,13 +1470,17 @@ impl SeexUi {
         }
         self.library_task_seen = task.version;
         if task.success {
-            let inside = !self.library_folder.trim().is_empty()
-                && crate::monitor::normalize_path_string(&task.out_dir)
+            let inside = if self.library_folder.trim().is_empty() {
+                false
+            } else {
+                let out = crate::monitor::normalize_path_string(&task.out_dir)
                     .to_ascii_lowercase()
-                    .starts_with(
-                        &crate::monitor::normalize_path_string(&self.library_folder)
-                            .to_ascii_lowercase(),
-                    );
+                    .replace('\\', "/");
+                let root = crate::monitor::normalize_path_string(&self.library_folder)
+                    .to_ascii_lowercase()
+                    .replace('\\', "/");
+                std::path::Path::new(&out).starts_with(std::path::Path::new(&root))
+            };
             if !inside {
                 self.remember_library_folder(&task.out_dir);
             }

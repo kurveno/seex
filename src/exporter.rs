@@ -150,21 +150,6 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
             }
         }
 
-        // Record the library index next to the exported files so the library
-        // manager can list and inspect it later.
-        {
-            let library_name = resolve_library_name(&req);
-            let replace = is_altium_target(&req) && !req.merge;
-            crate::library_catalog::record_export_manifest(
-                &req.target,
-                &library_name,
-                &req.output_path,
-                &req.ids,
-                &message,
-                replace,
-            );
-        }
-
         if let Ok(mut s) = state.lock() {
             s.export_running = false;
             s.export_progress = None;
@@ -502,7 +487,7 @@ fn effective_library_name(req: &ExportRequest) -> Option<String> {
     Some(resolve_library_name(req))
 }
 
-pub(crate) fn resolve_library_name(req: &ExportRequest) -> String {
+fn resolve_library_name(req: &ExportRequest) -> String {
     let trimmed = req.library_name.trim();
     if trimmed.is_empty() {
         DEFAULT_LIBRARY_NAME.to_string()

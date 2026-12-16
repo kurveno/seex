@@ -1,5 +1,5 @@
 //! Editing local libraries: removing components from Altium and KiCad
-//! libraries (symbols, footprints, their unused 3D models and manifest rows).
+//! libraries (symbols, footprints and their unused 3D models).
 //!
 //! The UI always asks first; these functions only touch the library that owns
 //! the selected parts. Every file is rewritten next to the original and swapped
@@ -7,9 +7,7 @@
 
 use crate::error::{AppError, Result};
 use crate::kicad::sexpr::{self, Node};
-use crate::library_catalog::{
-    LibraryEntry, LibraryPart, manifest_path, read_manifest, write_manifest,
-};
+use crate::library_catalog::{LibraryEntry, LibraryPart};
 use std::collections::BTreeSet;
 use std::fs;
 use std::ops::Range;
@@ -20,8 +18,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct RemoveSummary {
     /// How many library files (symbol, footprint, 3D model) changed or were removed.
     pub files_changed: usize,
-    /// Whether the sidecar manifest was updated.
-    pub manifest_updated: bool,
 }
 
 /// Removes the selected components from `entry` in place.
@@ -53,12 +49,10 @@ pub fn remove_parts(entry: &LibraryEntry, parts: &[LibraryPart]) -> Result<Remov
         )));
     }
 
-    let mut summary = match entry.target.as_str() {
-        "kicad" => remove_kicad(entry, &wanted)?,
-        _ => remove_altium(entry, &wanted)?,
-    };
-    summary.manifest_updated = update_manifest(entry, &wanted.ids)?;
-    Ok(summary)
+    match entry.target.as_str() {
+        "kicad" => remove_kicad(entry, &wanted),
+        _ => remove_altium(entry, &wanted),
+    }
 }
 
 #[derive(Default)]
@@ -220,6 +214,8 @@ struct RemovedSymbols {
     footprint_names: BTreeSet<String>,
     /// Lowercase symbol names removed (same-named footprints are removed too).
     symbol_names: BTreeSet<String>,
+    /// Lowercase footprints still referenced by symbols that remain.
+    remaining_footprints: BTreeSet<String>,
 }
 
 fn remove_symbols_from_file(path: &Path, wanted: &Wanted) -> Result<RemovedSymbols> {
@@ -279,6 +275,11 @@ fn remove_symbols_from_file(path: &Path, wanted: &Wanted) -> Result<RemovedSymbo
             break;
         }
     }
+    for (symbol, is_removed) in symbols.iter().zip(&remove) {
+        if !*is_removed && let Some(footprint) = kicad_footprint_reference(symbol) {
+            removed.remaining_footprints.insert(footprint);
+        }
+    }
     let edits: Vec<(Range<usize>, String)> = symbols
         .iter()
         .zip(remove)
@@ -325,6 +326,9 @@ fn remove_kicad(entry: &LibraryEntry, wanted: &Wanted) -> Result<RemoveSummary> 
             removed_symbols
                 .footprint_names
                 .extend(removed.footprint_names);
+            removed_symbols
+                .remaining_footprints
+                .extend(removed.remaining_footprints);
         }
     }
 
@@ -345,12 +349,13 @@ fn remove_kicad(entry: &LibraryEntry, wanted: &Wanted) -> Result<RemoveSummary> 
                 .and_then(|value| value.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let matches = removed_symbols.footprint_names.contains(&stem)
-                || removed_symbols.symbol_names.contains(&stem)
-                || wanted.matches_name(&stem)
-                || read_sexpr(&path)
-                    .map(|(_, root)| kicad_node_matches(&root, wanted))
-                    .unwrap_or(false);
+            let matches = !removed_symbols.remaining_footprints.contains(&stem)
+                && (removed_symbols.footprint_names.contains(&stem)
+                    || removed_symbols.symbol_names.contains(&stem)
+                    || wanted.matches_name(&stem)
+                    || read_sexpr(&path)
+                        .map(|(_, root)| kicad_node_matches(&root, wanted))
+                        .unwrap_or(false));
             if matches {
                 for reference in model_references(&path) {
                     deleted_models.insert(reference);
@@ -481,35 +486,6 @@ fn remove_altium(entry: &LibraryEntry, wanted: &Wanted) -> Result<RemoveSummary>
     Ok(summary)
 }
 
-fn update_manifest(entry: &LibraryEntry, wanted_ids: &BTreeSet<String>) -> Result<bool> {
-    if !entry.has_manifest || wanted_ids.is_empty() {
-        return Ok(false);
-    }
-    let path = manifest_path(&entry.directory, &entry.name);
-    let Some(mut manifest) = read_manifest(&path) else {
-        return Ok(false);
-    };
-    let parts_before = manifest.parts.len();
-    let failed_before = manifest.failed_ids.len();
-    manifest.parts.retain(|id| {
-        let id = id.trim().to_ascii_uppercase();
-        !wanted_ids.contains(&id)
-    });
-    manifest.failed_ids.retain(|id| {
-        let id = id.trim().to_ascii_uppercase();
-        !wanted_ids.contains(&id)
-    });
-    if manifest.parts.len() == parts_before && manifest.failed_ids.len() == failed_before {
-        return Ok(false);
-    }
-    manifest.total = manifest.parts.len();
-    manifest.success = manifest.parts.len();
-    manifest.skipped = 0;
-    manifest.failed = manifest.failed_ids.len();
-    write_manifest(&entry.directory, &manifest)?;
-    Ok(true)
-}
-
 fn stamp() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -571,7 +547,7 @@ fn replace_text_file(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library_catalog::{LibraryEntry, LibraryPart, record_export_manifest, scan};
+    use crate::library_catalog::{LibraryEntry, LibraryPart, scan};
 
     fn part(id: &str, name: &str) -> LibraryPart {
         LibraryPart {
@@ -625,15 +601,7 @@ mod tests {
         .unwrap();
         fs::write(dir.join("demo.3dshapes").join("Res_C2040.step"), "step-a").unwrap();
         fs::write(dir.join("demo.3dshapes").join("Cap_C428472.step"), "step-b").unwrap();
-        record_export_manifest(
-            "kicad",
-            "demo",
-            &dir.to_string_lossy(),
-            &["C2040".to_string(), "C428472".to_string()],
-            "Total: 2 | Skipped: 0 | Success: 2 | Failed: 0",
-            false,
-        )
-        .unwrap();
+
         scan(&[dir.to_string_lossy().to_string()])
             .into_iter()
             .find(|entry| entry.name == "demo")
@@ -641,11 +609,10 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_kicad_part_deletes_symbol_footprint_model_and_manifest_row() {
+    fn removing_a_kicad_part_deletes_symbol_footprint_and_model() {
         let root = temp_root("kicad");
         let entry = kicad_fixture(&root);
         let summary = remove_parts(&entry, &[part("C2040", "")]).unwrap();
-        assert!(summary.manifest_updated);
         assert!(summary.files_changed >= 3);
         let dir = entry.directory.clone();
         let symbols = fs::read_to_string(dir.join("demo.kicad_sym")).unwrap();
@@ -659,8 +626,6 @@ mod tests {
         );
         assert!(!dir.join("demo.3dshapes").join("Res_C2040.step").exists());
         assert!(dir.join("demo.3dshapes").join("Cap_C428472.step").exists());
-        let manifest = read_manifest(&manifest_path(&dir, "demo")).unwrap();
-        assert_eq!(manifest.parts, vec!["C428472".to_string()]);
         let fresh = scan(&[dir.to_string_lossy().to_string()])
             .into_iter()
             .find(|entry| entry.name == "demo")
@@ -738,15 +703,6 @@ mod tests {
         }
         let records = crate::altium::merge::pcblib_records_from_library(&library).unwrap();
         crate::altium::merge::write_pcblib_records(&records, &dir.join("demo.PcbLib")).unwrap();
-        record_export_manifest(
-            "altium",
-            "demo",
-            &dir.to_string_lossy(),
-            &["C2040".to_string(), "C428472".to_string()],
-            "Total: 2 | Skipped: 0 | Success: 2 | Failed: 0",
-            false,
-        )
-        .unwrap();
 
         let entry = scan(&[dir.to_string_lossy().to_string()])
             .into_iter()
@@ -763,8 +719,6 @@ mod tests {
                 .iter()
                 .all(|component| component.name != "Part_C2040")
         );
-        let manifest = read_manifest(&manifest_path(&dir, "demo")).unwrap();
-        assert_eq!(manifest.parts, vec!["C428472".to_string()]);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -828,19 +782,6 @@ mod tests {
         }
         let pcb_records = crate::altium::merge::pcblib_records_from_library(&pcb_library).unwrap();
         crate::altium::merge::write_pcblib_records(&pcb_records, &dir.join("real.PcbLib")).unwrap();
-        record_export_manifest(
-            "altium",
-            "real",
-            &dir.to_string_lossy(),
-            &[
-                "C432211".to_string(),
-                "C8304".to_string(),
-                "C8734".to_string(),
-            ],
-            "Total: 3 | Skipped: 0 | Success: 3 | Failed: 0",
-            false,
-        )
-        .unwrap();
 
         let entry = scan(&[dir.to_string_lossy().to_string()])
             .into_iter()
@@ -960,6 +901,37 @@ mod tests {
     }
 
     #[test]
+    fn kicad_shared_footprint_stays_until_last_symbol_is_removed() {
+        let root = temp_root("kicad-shared");
+        let dir = root.join("shared");
+        fs::create_dir_all(dir.join("shared.pretty")).unwrap();
+        let symbols = "(kicad_symbol_lib (version 20231120) (generator kicad)\n\
+  (symbol \"A\" (property \"LCSC Part\" \"C2040\") (property \"Footprint\" \"proj:Shared\"))\n\
+  (symbol \"B\" (property \"LCSC Part\" \"C428472\") (property \"Footprint\" \"proj:Shared\"))\n\
+)\n";
+        fs::write(dir.join("shared.kicad_sym"), symbols).unwrap();
+        fs::write(
+            dir.join("shared.pretty").join("Shared.kicad_mod"),
+            "(footprint \"Shared\" (version 20221018) (generator kicad))\n",
+        )
+        .unwrap();
+        let entry = scan(&[dir.to_string_lossy().to_string()])
+            .into_iter()
+            .find(|entry| entry.name == "shared")
+            .unwrap();
+        remove_parts(&entry, &[part("C2040", "A")]).unwrap();
+        assert!(dir.join("shared.pretty").join("Shared.kicad_mod").exists());
+
+        let entry = scan(&[dir.to_string_lossy().to_string()])
+            .into_iter()
+            .find(|entry| entry.name == "shared")
+            .unwrap();
+        remove_parts(&entry, &[part("C428472", "B")]).unwrap();
+        assert!(!dir.join("shared.pretty").join("Shared.kicad_mod").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn cadence_libraries_are_refused_cleanly() {
         let root = temp_root("cadence");
         let entry = LibraryEntry {
@@ -967,13 +939,10 @@ mod tests {
             name: "cap".into(),
             target: "cadence".into(),
             directory: root.clone(),
-            exported_at: String::new(),
             parts: vec![LibraryPart {
                 id: "C2040".into(),
                 ..Default::default()
             }],
-            failed_ids: vec![],
-            has_manifest: false,
             files: vec![],
         };
         let error = remove_parts(&entry, &entry.parts.clone()).unwrap_err();

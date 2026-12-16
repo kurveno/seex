@@ -498,7 +498,7 @@ impl SeexUi {
                 target_label(&entry.target),
                 count_parts(entry.parts.len())
             );
-            let mut row = div()
+            let row = div()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -590,12 +590,6 @@ impl SeexUi {
                             target_color(&entry.target),
                         ))),
                 );
-            if !entry.failed_ids.is_empty() {
-                row = row.child(components::chip(
-                    format!("{}!", entry.failed_ids.len()),
-                    theme::danger(),
-                ));
-            }
             list = list.child(row);
         }
 
@@ -792,19 +786,6 @@ impl SeexUi {
                 target_color(&entry.target),
             ))
             .child(components::count_chip(entry.parts.len(), theme::primary()));
-        if !entry.failed_ids.is_empty() {
-            header = header.child(components::chip(
-                match locale::lang() {
-                    crate::ui::locale::Lang::En => {
-                        format!("{} failed", entry.failed_ids.len())
-                    }
-                    crate::ui::locale::Lang::Zh => {
-                        format!("{} 失败", entry.failed_ids.len())
-                    }
-                },
-                theme::danger(),
-            ));
-        }
         header = header.child(div().flex_1());
         if entry.target == "kicad" {
             let name = entry.name.clone();
@@ -880,6 +861,15 @@ impl SeexUi {
             let target = entry.target.clone();
             let dir_text = path_text.clone();
             let name = entry.name.clone();
+            let cadence_olb = entry
+                .files
+                .iter()
+                .find(|path| {
+                    path.extension()
+                        .and_then(|value| value.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("olb"))
+                })
+                .map(|path| crate::monitor::normalize_path_string(&path.to_string_lossy()));
             actions = actions.child(components::hint(
                 components::primary_button(
                     "library-update",
@@ -890,9 +880,26 @@ impl SeexUi {
                             state.set_export_target(target.clone());
                             state.set_export_output_path(dir_text.clone());
                             state.export_library_name = name.clone();
+                            match target.as_str() {
+                                "altium" => {
+                                    state.set_export_merge(true);
+                                    state.set_export_append(true);
+                                }
+                                "kicad" => state.set_export_append(true),
+                                "cadence" => {
+                                    if let Some(olb) = &cadence_olb {
+                                        state.export_cadence_olb = olb.clone();
+                                    }
+                                    state.export_cadence_new_library = false;
+                                }
+                                _ => {}
+                            }
                         }
                         this.refresh_input(InputSlot::ExportPath);
                         this.refresh_input(InputSlot::LibraryName);
+                        if target == "cadence" {
+                            this.refresh_input(InputSlot::CadenceOlb);
+                        }
                         this.page = Page::Export;
                         this.show_toast_info(locale::t(
                             "Export settings point to this library — new parts will be added to it.",
@@ -1106,7 +1113,7 @@ impl SeexUi {
             let row_key = part.key();
             let part_checked = checked.contains(&row_key);
             let toggle_key = row_key.clone();
-            let mut row = div()
+            let row = div()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1173,12 +1180,6 @@ impl SeexUi {
                         .text_ellipsis()
                         .child(part.description.clone()),
                 );
-            if part.failed {
-                row = row.child(components::chip(
-                    locale::t("failed", "失败"),
-                    theme::danger(),
-                ));
-            }
             rows = rows.child(row);
         }
 
@@ -1195,13 +1196,6 @@ impl SeexUi {
             let entry_key = entry.key.clone();
             let removed_keys: BTreeSet<String> =
                 parts_for_remove.iter().map(|part| part.key()).collect();
-            let removed_ids: BTreeSet<String> = parts_for_remove
-                .iter()
-                .filter_map(|part| {
-                    let id = part.id.trim().to_ascii_uppercase();
-                    (!id.is_empty()).then_some(id)
-                })
-                .collect();
             Some(
                 div()
                     .flex()
@@ -1261,9 +1255,6 @@ impl SeexUi {
                                         current
                                             .parts
                                             .retain(|part| !removed_keys.contains(&part.key()));
-                                        current.failed_ids.retain(|id| {
-                                            !removed_ids.contains(&id.trim().to_ascii_uppercase())
-                                        });
                                         current.files.retain(|path| path.exists());
                                     }
                                     this.library_part_checked
@@ -1293,11 +1284,6 @@ impl SeexUi {
             None
         };
 
-        let path_hint = if entry.has_manifest {
-            locale::t("exported by seex", "seex 导出")
-        } else {
-            locale::t("found on disk", "本地发现")
-        };
         let mut body = div()
             .flex()
             .flex_col()
@@ -1321,15 +1307,7 @@ impl SeexUi {
                             .text_ellipsis()
                             .text_size(px(SMALL))
                             .text_color(theme::muted())
-                            .child(if entry.exported_at.is_empty() {
-                                format!("{path_text}  ·  {}", locale::t(path_hint, path_hint))
-                            } else {
-                                format!(
-                                    "{path_text}  ·  {}  ·  {}",
-                                    locale::t(path_hint, path_hint),
-                                    entry.exported_at
-                                )
-                            }),
+                            .child(path_text),
                     ),
             )
             .child(actions);
