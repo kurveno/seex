@@ -19,8 +19,6 @@ pub struct AppConfig {
     pub latin_font: Option<String>,
     /// The Han face, used as the fallback for CJK characters.
     pub han_font: Option<String>,
-    /// The folder the library manager scans for local libraries.
-    pub library_folder: String,
 }
 
 impl Default for AppConfig {
@@ -33,7 +31,6 @@ impl Default for AppConfig {
             theme: "pink".to_string(),
             latin_font: None,
             han_font: None,
-            library_folder: String::new(),
         }
     }
 }

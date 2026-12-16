@@ -203,18 +203,28 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !self.library_catalog_loaded {
-            self.refresh_library_catalog();
+        if !self.library_folder.trim().is_empty()
+            && !self.library_catalog_loaded
+            && !self
+                .library_scan
+                .lock()
+                .map(|scan| scan.running)
+                .unwrap_or(false)
+        {
+            self.begin_library_scan();
         }
         if self.library_remove_confirm && self.library_part_checked.is_empty() {
             self.library_remove_confirm = false;
         }
 
-        let folder_bar = self.library_folder_bar(cx);
         let folder = self.library_folder.trim().to_string();
+        let folder_bar = if folder.is_empty() {
+            None
+        } else {
+            Some(self.library_folder_bar(cx))
+        };
 
-        let body = if folder.is_empty() || !Path::new(&folder).is_dir() {
-            let missing = !folder.is_empty();
+        let body = if folder.is_empty() {
             components::section_fill(
                 div()
                     .flex()
@@ -229,14 +239,10 @@ impl SeexUi {
                             .text_size(px(26.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text_color())
-                            .child(if missing {
-                                locale::t("That folder does not exist", "这个文件夹不存在")
-                            } else {
-                                locale::t(
-                                    "Choose a folder with your libraries",
-                                    "选择一个存放库的文件夹",
-                                )
-                            }),
+                            .child(locale::t(
+                                "Choose a folder with your libraries",
+                                "选择一个存放库的文件夹",
+                            )),
                     )
                     .child(
                         div()
@@ -256,6 +262,50 @@ impl SeexUi {
                             cx.notify();
                         }),
                     )),
+            )
+            .into_any_element()
+        } else if !Path::new(&folder).is_dir() {
+            components::section_fill(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h_full()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .text_size(px(26.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::text_color())
+                            .child(locale::t("That folder does not exist", "这个文件夹不存在")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(BODY))
+                            .text_color(theme::muted())
+                            .child(locale::t(
+                                "Choose another folder above.",
+                                "请在上方重新选择文件夹。",
+                            )),
+                    ),
+            )
+            .into_any_element()
+        } else if !self.library_catalog_loaded {
+            components::section_fill(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .h_full()
+                    .min_h(px(0.0))
+                    .gap(px(8.0))
+                    .child(components::panel_title(locale::t("Libraries", "库")))
+                    .child(components::empty_state(locale::t(
+                        "Scanning the folder for libraries…",
+                        "正在扫描文件夹里的库…",
+                    ))),
             )
             .into_any_element()
         } else {
@@ -293,16 +343,17 @@ impl SeexUi {
                 .into_any_element()
         };
 
-        div()
+        let mut page = div()
             .flex()
             .flex_col()
             .w_full()
             .h_full()
             .min_h(px(0.0))
-            .gap(px(10.0))
-            .child(folder_bar)
-            .child(body)
-            .into_any_element()
+            .gap(px(10.0));
+        if let Some(bar) = folder_bar {
+            page = page.child(bar);
+        }
+        page.child(body).into_any_element()
     }
 
     fn library_folder_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -349,8 +400,7 @@ impl SeexUi {
                 locale::t("Rescan", "重新扫描"),
                 has_folder,
                 cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.library_catalog_loaded = false;
-                    this.library_remove_confirm = false;
+                    this.begin_library_scan();
                     cx.notify();
                 }),
             ),
@@ -423,7 +473,6 @@ impl SeexUi {
             .flex_1()
             .min_h(px(0.0))
             .gap(px(6.0))
-            .pr(px(14.0))
             .overflow_y_scrollbar();
 
         if entries.is_empty() {
@@ -455,6 +504,7 @@ impl SeexUi {
                 .items_center()
                 .w_full()
                 .gap(px(8.0))
+                .pr(px(16.0))
                 .child(components::hint(
                     checkbox(
                         format!("lib-check-{}", entry.key),
@@ -953,6 +1003,7 @@ impl SeexUi {
             .w_full()
             .gap(px(8.0))
             .px(px(4.0))
+            .pr(px(16.0))
             .child(checkbox(
                 "library-part-check-all",
                 visible_all_selected,
@@ -1044,7 +1095,6 @@ impl SeexUi {
             .w_full()
             .flex_1()
             .min_h(px(0.0))
-            .pr(px(14.0))
             .overflow_y_scrollbar();
         if visible_parts.is_empty() {
             rows = rows.child(components::empty_state(locale::t(
@@ -1063,6 +1113,7 @@ impl SeexUi {
                 .w_full()
                 .gap(px(8.0))
                 .px(px(4.0))
+                .pr(px(16.0))
                 .py(px(4.0))
                 .rounded(px(theme::RADIUS_SM))
                 .border_b(px(1.0))

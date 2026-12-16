@@ -259,11 +259,14 @@ pub struct SeexUi {
     pub pin_on_top: bool,
     /// Collect page: the clipboard history drawer is shown.
     pub show_history: bool,
-    /// Library manager state: the one folder to scan (persisted), the scanned
-    /// catalog and the current view/selection.
+    /// Library manager state: the folder chosen for this session (never
+    /// restored from disk, so starting seex scans nothing until the user picks
+    /// one), the scanned catalog and the current view/selection.
     pub library_folder: String,
     pub library_catalog: Vec<crate::library_catalog::LibraryEntry>,
     pub library_catalog_loaded: bool,
+    pub library_scan: Arc<Mutex<crate::library_catalog::ScanTask>>,
+    pub library_scan_seen: u64,
     pub library_selected: Option<String>,
     pub library_checked: std::collections::BTreeSet<String>,
     pub library_part_checked: std::collections::BTreeSet<String>,
@@ -636,9 +639,11 @@ impl SeexUi {
             page: Page::Monitor,
             pin_on_top: false,
             show_history: false,
-            library_folder: config.library_folder.clone(),
+            library_folder: String::new(),
             library_catalog: Vec::new(),
             library_catalog_loaded: false,
+            library_scan: Arc::new(Mutex::new(crate::library_catalog::ScanTask::default())),
+            library_scan_seen: 0,
             library_selected: None,
             library_checked: Default::default(),
             library_part_checked: Default::default(),
@@ -1022,6 +1027,7 @@ impl SeexUi {
         self.sync_system_theme(cx);
         self.check_for_updates_when_due();
         self.poll_library_task(cx);
+        self.poll_library_scan(cx);
         if let Some(show_until) = self.toast_state.show_until {
             if Instant::now() > show_until {
                 self.toast_state.message = None;
@@ -1243,10 +1249,7 @@ impl SeexUi {
                 match result.kind {
                     FileDialogKind::LibraryFolder => {
                         self.remember_library_folder(&path);
-                        self.library_selected = None;
-                        self.library_part_checked.clear();
-                        self.library_remove_confirm = false;
-                        self.library_catalog_loaded = false;
+                        self.begin_library_scan();
                         applied = true;
                         continue;
                     }
@@ -1346,28 +1349,75 @@ impl SeexUi {
         }
     }
 
-    /// Points the library manager at one folder to scan; remembered in config.
+    /// Points the library manager at one folder for this session only.
     pub fn remember_library_folder(&mut self, path: &str) {
         let normalized = crate::monitor::normalize_path_string(path.trim());
         if normalized.is_empty() {
             return;
         }
-        if self.library_folder.eq_ignore_ascii_case(&normalized) {
-            return;
-        }
         self.library_folder = normalized;
-        self.mark_config_dirty();
     }
 
-    /// Rescans the chosen library folder.
-    pub fn refresh_library_catalog(&mut self) {
-        let roots: Vec<String> = if self.library_folder.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![self.library_folder.clone()]
+    /// Starts scanning the chosen folder on a worker thread so the UI never
+    /// stalls while a large tree of libraries is inspected.
+    pub fn begin_library_scan(&mut self) {
+        let folder = self.library_folder.trim().to_string();
+        self.library_catalog.clear();
+        self.library_selected = None;
+        self.library_checked.clear();
+        self.library_part_checked.clear();
+        self.library_remove_confirm = false;
+        if folder.is_empty() {
+            self.library_catalog_loaded = true;
+            return;
+        }
+        self.library_catalog_loaded = false;
+        {
+            let Ok(mut scan) = self.library_scan.lock() else {
+                return;
+            };
+            if scan.running && scan.folder.eq_ignore_ascii_case(&folder) {
+                return;
+            }
+            scan.running = true;
+            scan.folder = folder.clone();
+            scan.entries.clear();
+        }
+        let task = Arc::clone(&self.library_scan);
+        std::thread::spawn(move || {
+            let entries = crate::library_catalog::scan(&[folder.clone()]);
+            if let Ok(mut scan) = task.lock() {
+                if scan.folder.eq_ignore_ascii_case(&folder) {
+                    scan.running = false;
+                    scan.version += 1;
+                    scan.entries = entries;
+                }
+            }
+        });
+    }
+
+    /// Applies a finished background folder scan once.
+    fn poll_library_scan(&mut self, cx: &mut Context<Self>) {
+        let task = self.library_scan.lock().ok().map(|task| task.clone());
+        let Some(task) = task else {
+            return;
         };
-        self.library_catalog = crate::library_catalog::scan(&roots);
+        if task.running || task.version == self.library_scan_seen {
+            return;
+        }
+        self.library_scan_seen = task.version;
+        if !task.folder.eq_ignore_ascii_case(self.library_folder.trim()) {
+            return;
+        }
+        self.library_catalog = task.entries;
         self.library_catalog_loaded = true;
+        self.reconcile_library_selection();
+        cx.notify();
+    }
+
+    /// Keeps the current selection/ticks pointing at libraries and parts that
+    /// still exist after a scan.
+    fn reconcile_library_selection(&mut self) {
         if let Some(selected) = &self.library_selected {
             if !self
                 .library_catalog
@@ -1440,7 +1490,6 @@ impl SeexUi {
                 self.schematic_fill_color,
                 self.font_latin_choice.clone(),
                 self.font_han_choice.clone(),
-                self.library_folder.clone(),
             )
             .save();
         }
@@ -2085,7 +2134,6 @@ pub fn snapshot_config(
     schematic_fill_color: Option<[u8; 3]>,
     latin_font: Option<String>,
     han_font: Option<String>,
-    library_folder: String,
 ) -> AppConfig {
     AppConfig {
         export: ExportConfig {
@@ -2128,7 +2176,6 @@ pub fn snapshot_config(
         theme,
         latin_font,
         han_font,
-        library_folder,
     }
 }
 

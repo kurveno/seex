@@ -116,6 +116,16 @@ impl LibraryEntry {
     }
 }
 
+/// Shared state between the UI and a background library-folder scan.
+#[derive(Clone, Debug, Default)]
+pub struct ScanTask {
+    pub running: bool,
+    /// Incremented when a scan finishes so the UI can apply its result once.
+    pub version: u64,
+    pub folder: String,
+    pub entries: Vec<LibraryEntry>,
+}
+
 /// Shared state between the UI and a background merge thread.
 #[derive(Clone, Debug, Default)]
 pub struct MergeTask {
