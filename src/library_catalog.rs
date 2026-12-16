@@ -455,7 +455,7 @@ fn entry_from_manifest(dir: &Path, manifest: LibraryManifest) -> LibraryEntry {
     }
 }
 
-/// Scans `roots` (up to two folder levels deep) for seex manifests and for
+/// Scans `roots` (up to three folder levels deep) for seex manifests and for
 /// recognizable library files that predate manifests.
 pub fn scan(roots: &[String]) -> Vec<LibraryEntry> {
     let mut entries: BTreeMap<String, LibraryEntry> = BTreeMap::new();
@@ -556,7 +556,7 @@ fn scan_dir(dir: &Path, depth: usize, entries: &mut BTreeMap<String, LibraryEntr
         );
     }
 
-    if depth >= 2 {
+    if depth >= 3 {
         return;
     }
     for item in &items {
@@ -574,50 +574,6 @@ fn scan_dir(dir: &Path, depth: usize, entries: &mut BTreeMap<String, LibraryEntr
         }
         scan_dir(item, depth + 1, entries);
     }
-}
-
-/// The part list as CSV text (UTF-8 without BOM; the caller writes the bytes).
-pub fn parts_csv(entry: &LibraryEntry) -> String {
-    let mut out = String::from("lcsc_id,name,description,failed\n");
-    let quote = |text: &str| {
-        let escaped = text.replace('"', "\"\"");
-        format!("\"{escaped}\"")
-    };
-    for part in &entry.parts {
-        out.push_str(&format!(
-            "{},{},{},{}\n",
-            quote(&part.id),
-            quote(&part.name),
-            quote(&part.description),
-            if part.failed { "failed" } else { "" }
-        ));
-    }
-    out
-}
-
-/// The part list as tab-separated text for copying to the clipboard.
-pub fn parts_text(entry: &LibraryEntry, ids: Option<&[String]>) -> String {
-    entry
-        .parts
-        .iter()
-        .filter(|part| {
-            ids.map(|ids| ids.iter().any(|id| id.eq_ignore_ascii_case(&part.id)))
-                .unwrap_or(true)
-        })
-        .map(|part| {
-            let mut line = part.id.clone();
-            if !part.name.is_empty() {
-                line.push('\t');
-                line.push_str(&part.name);
-            }
-            if !part.description.is_empty() {
-                line.push('\t');
-                line.push_str(&part.description);
-            }
-            line
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub fn valid_library_name(name: &str) -> bool {

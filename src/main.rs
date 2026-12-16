@@ -19,6 +19,7 @@ mod kicad;
 mod lceda;
 mod lcsc;
 mod library_catalog;
+mod library_edit;
 mod library_tools;
 mod metadata;
 mod model_placement;

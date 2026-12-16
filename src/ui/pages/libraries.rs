@@ -1,10 +1,9 @@
-//! The Libraries page (`库管理`): browse the local libraries seex has exported,
-//! see which components are inside, send them back to Collect, update the
-//! library, inspect it in KiCad, or merge several libraries of the same target
-//! into a new one.
+//! The Libraries page (`库管理`): pick a folder, let seex scan the Altium,
+//! KiCad and Cadence libraries inside, inspect their parts, remove a part from
+//! a library, or send parts / the library back to Export.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::*;
@@ -15,7 +14,7 @@ use crate::ui::{components, locale, theme};
 
 const BODY: f32 = 20.0;
 const SMALL: f32 = 14.0;
-const LIST_PANEL_WIDTH: f32 = 390.0;
+const LIST_PANEL_WIDTH: f32 = 360.0;
 
 fn target_label(target: &str) -> &'static str {
     match target {
@@ -64,6 +63,38 @@ fn checkbox(
         .on_click(on_click)
 }
 
+fn danger_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let element = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(36.0))
+        .px(px(14.0))
+        .rounded(px(theme::RADIUS_SM))
+        .bg(theme::danger())
+        .border(px(theme::BORDER))
+        .border_color(theme::border())
+        .shadow(theme::shadow_sm())
+        .font(crate::ui::fonts::display_font())
+        .text_size(px(18.0))
+        .text_color(theme::white())
+        .cursor_pointer()
+        .child(label.into());
+    if enabled {
+        element
+            .hover(|style| style.opacity(0.88))
+            .on_click(on_click)
+    } else {
+        element.opacity(0.5)
+    }
+}
+
 fn count_parts(count: usize) -> String {
     match locale::lang() {
         crate::ui::locale::Lang::En => {
@@ -80,6 +111,22 @@ fn count_libraries(count: usize) -> String {
             if count == 1 { "library" } else { "libraries" }
         ),
         crate::ui::locale::Lang::Zh => format!("{count} 个库"),
+    }
+}
+
+fn count_components(count: usize) -> String {
+    match locale::lang() {
+        crate::ui::locale::Lang::En => {
+            format!(
+                "{count} {}",
+                if count == 1 {
+                    "component"
+                } else {
+                    "components"
+                }
+            )
+        }
+        crate::ui::locale::Lang::Zh => format!("{count} 个元件"),
     }
 }
 
@@ -123,6 +170,19 @@ fn chosen_ids(entry: &LibraryEntry, checked: &BTreeSet<String>) -> Vec<String> {
     }
 }
 
+fn location_text(entry: &LibraryEntry, root: &str) -> String {
+    if !root.trim().is_empty()
+        && let Ok(relative) = entry.directory.strip_prefix(Path::new(root.trim()))
+    {
+        let text = relative.to_string_lossy().replace('\\', "/");
+        if text.is_empty() {
+            return ".".to_string();
+        }
+        return text;
+    }
+    crate::monitor::normalize_path_string(&entry.directory.to_string_lossy())
+}
+
 impl SeexUi {
     pub(crate) fn libraries_page(
         &mut self,
@@ -132,13 +192,91 @@ impl SeexUi {
         if !self.library_catalog_loaded {
             self.refresh_library_catalog();
         }
+        if self.library_remove_confirm && self.library_part_checked.is_empty() {
+            self.library_remove_confirm = false;
+        }
 
-        let toolbar = self.library_toolbar(window, cx);
-        let list = self.library_list_panel(cx);
-        let detail = if self.library_merge_open {
-            self.library_merge_panel(window, cx)
+        let folder_bar = self.library_folder_bar(cx);
+        let folder = self.library_folder.trim().to_string();
+
+        let body = if folder.is_empty() || !Path::new(&folder).is_dir() {
+            let missing = !folder.is_empty();
+            components::section_fill(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h_full()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .text_size(px(26.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme::text_color())
+                            .child(if missing {
+                                locale::t("That folder does not exist", "这个文件夹不存在")
+                            } else {
+                                locale::t(
+                                    "Choose a folder with your libraries",
+                                    "选择一个存放库的文件夹",
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(BODY))
+                            .text_color(theme::muted())
+                            .child(locale::t(
+                                "seex scans Altium, KiCad and Cadence libraries inside it and shows them here.",
+                                "seex 会扫描里面的 Altium、KiCad 和 Cadence 库并列出来。",
+                            )),
+                    )
+                    .child(components::primary_button(
+                        "library-empty-choose",
+                        locale::t("Choose library folder…", "选择库文件夹…"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_file_dialog(FileDialogKind::LibraryFolder, cx);
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .into_any_element()
         } else {
-            self.library_detail_panel(cx)
+            let list = self.library_list_panel(window, cx);
+            let detail = if self.library_merge_open {
+                self.library_merge_panel(window, cx)
+            } else {
+                self.library_detail_panel(cx)
+            };
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(LIST_PANEL_WIDTH))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .min_h(px(0.0))
+                        .child(list),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .min_h(px(0.0))
+                        .child(detail),
+                )
+                .into_any_element()
         };
 
         div()
@@ -148,107 +286,106 @@ impl SeexUi {
             .h_full()
             .min_h(px(0.0))
             .gap(px(10.0))
-            .child(toolbar)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .w(px(LIST_PANEL_WIDTH))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .min_h(px(0.0))
-                            .child(list),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .min_h(px(0.0))
-                            .child(detail),
-                    ),
-            )
+            .child(folder_bar)
+            .child(body)
             .into_any_element()
     }
 
-    fn library_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let search = self.input(InputSlot::LibrarySearch, window, cx);
-        let filter = self.library_target_filter.clone();
-        let mut row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .w_full()
-            .flex_shrink_0()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(180.0))
-                    .child(components::form_input(&search)),
-            );
-        for (id, en, zh, value) in [
-            ("lib-filter-all", "All", "全部", "all"),
-            ("lib-filter-altium", "Altium", "Altium", "altium"),
-            ("lib-filter-kicad", "KiCad", "KiCad", "kicad"),
-            ("lib-filter-cadence", "Cadence", "Cadence", "cadence"),
-        ] {
-            let value = value.to_string();
-            row = row.child(components::selectable(
-                id,
-                locale::t(en, zh),
-                filter == value,
-                cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                    this.library_target_filter = value.clone();
-                    this.library_catalog_loaded = true;
+    fn library_folder_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let folder = crate::monitor::normalize_path_string(self.library_folder.trim());
+        let has_folder = !folder.is_empty();
+        let path_text = if has_folder {
+            folder.clone()
+        } else {
+            locale::t(
+                "No folder chosen yet — pick where your libraries live",
+                "还没有选择文件夹 —— 选一个存放库的目录",
+            )
+            .to_string()
+        };
+        let path_color = if has_folder {
+            theme::text_color()
+        } else {
+            theme::muted()
+        };
+        let choose = if has_folder {
+            components::button(
+                "library-choose-folder",
+                locale::t("Choose folder…", "选择文件夹…"),
+                true,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.start_file_dialog(FileDialogKind::LibraryFolder, cx);
                     cx.notify();
                 }),
-            ));
-        }
-        row = row
-            .child(components::hint(
-                components::button(
-                    "library-add-folder",
-                    locale::t("＋ Add folder…", "＋ 添加文件夹…"),
-                    true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.start_file_dialog(FileDialogKind::LibraryFolder, cx);
-                        cx.notify();
-                    }),
-                ),
-                locale::t(
-                    "Scan a folder for exported libraries",
-                    "扫描某个文件夹里的导出库",
-                ),
-                HintArea::StatusBar,
-                cx,
-            ))
-            .child(components::hint(
-                components::button(
-                    "library-refresh",
-                    locale::t("Refresh", "刷新"),
-                    true,
-                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                        this.library_catalog_loaded = false;
-                        cx.notify();
-                    }),
-                ),
-                locale::t("Rescan the library folders", "重新扫描库文件夹"),
-                HintArea::StatusBar,
-                cx,
-            ));
-        row.into_any_element()
+            )
+        } else {
+            components::primary_button(
+                "library-choose-folder",
+                locale::t("Choose folder…", "选择文件夹…"),
+                true,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.start_file_dialog(FileDialogKind::LibraryFolder, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        let refresh = components::hint(
+            components::button(
+                "library-refresh",
+                locale::t("Rescan", "重新扫描"),
+                has_folder,
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.library_catalog_loaded = false;
+                    this.library_remove_confirm = false;
+                    cx.notify();
+                }),
+            ),
+            if has_folder {
+                locale::t("Scan this folder again", "重新扫描这个文件夹")
+            } else {
+                locale::t("Choose a folder first", "请先选择文件夹")
+            },
+            HintArea::StatusBar,
+            cx,
+        );
+
+        components::section(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_size(px(SMALL))
+                                .text_color(theme::muted())
+                                .child(locale::t("Scan folder", "扫描文件夹")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(path_color)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(path_text),
+                        ),
+                )
+                .child(div().flex_shrink_0().child(choose))
+                .child(div().flex_shrink_0().child(refresh)),
+        )
+        .into_any_element()
     }
 
-    fn library_list_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn library_list_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let query = self.library_query.trim().to_lowercase();
         let filter = self.library_target_filter.clone();
         let entries: Vec<LibraryEntry> = self
@@ -259,8 +396,10 @@ impl SeexUi {
             })
             .cloned()
             .collect();
-        let total = self.library_catalog.len();
         let checked_count = self.library_checked.len();
+        let root = self.library_folder.trim().to_string();
+        let search = self.input(InputSlot::LibrarySearch, window, cx);
+        let search_input = components::form_input_compact(&search);
 
         let mut list = div()
             .id("library-list")
@@ -275,8 +414,8 @@ impl SeexUi {
         if entries.is_empty() {
             let message = if self.library_catalog.is_empty() {
                 locale::t(
-                    "No libraries yet — export one on the Export page, or add a folder above.",
-                    "还没有本地库 —— 先去导出页导出一个，或在上方添加文件夹。",
+                    "No libraries found in this folder.",
+                    "这个文件夹里没有找到库。",
                 )
             } else {
                 locale::t("No library matches this search.", "没有匹配的库。")
@@ -289,8 +428,7 @@ impl SeexUi {
             let checked = self.library_checked.contains(&entry.key);
             let key_for_check = entry.key.clone();
             let key_for_select = entry.key.clone();
-            let path_text =
-                crate::monitor::normalize_path_string(&entry.directory.to_string_lossy());
+            let location = location_text(entry, &root);
             let summary = format!(
                 "{} · {}",
                 target_label(&entry.target),
@@ -302,17 +440,25 @@ impl SeexUi {
                 .items_center()
                 .w_full()
                 .gap(px(8.0))
-                .child(checkbox(
-                    format!("lib-check-{}", entry.key),
-                    checked,
-                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                        if this.library_checked.contains(&key_for_check) {
-                            this.library_checked.remove(&key_for_check);
-                        } else {
-                            this.library_checked.insert(key_for_check.clone());
-                        }
-                        cx.notify();
-                    }),
+                .child(components::hint(
+                    checkbox(
+                        format!("lib-check-{}", entry.key),
+                        checked,
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            if this.library_checked.contains(&key_for_check) {
+                                this.library_checked.remove(&key_for_check);
+                            } else {
+                                this.library_checked.insert(key_for_check.clone());
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Tick libraries to merge them into a new one",
+                        "勾选多个库，可合并成一个新库",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
                 ))
                 .child(
                     div()
@@ -337,6 +483,7 @@ impl SeexUi {
                         .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                             this.library_selected = Some(key_for_select.clone());
                             this.library_part_checked.clear();
+                            this.library_remove_confirm = false;
                             this.library_merge_open = false;
                             cx.notify();
                         }))
@@ -370,7 +517,7 @@ impl SeexUi {
                                         .text_color(theme::muted())
                                         .overflow_hidden()
                                         .text_ellipsis()
-                                        .child(path_text),
+                                        .child(location),
                                 ),
                         )
                         .child(div().flex_shrink_0().child(components::chip(
@@ -387,86 +534,128 @@ impl SeexUi {
             list = list.child(row);
         }
 
-        let entries_count = entries.len();
-        components::section_fill(
-            div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .h_full()
-                .min_h(px(0.0))
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(components::panel_title(locale::t(
-                            "Local libraries",
-                            "本地库",
-                        )))
-                        .child(components::count_chip(entries_count, theme::primary()))
-                        .child(div().flex_1())
-                        .child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
-                            match locale::lang() {
-                                crate::ui::locale::Lang::En => {
-                                    format!("{total} known")
-                                }
-                                crate::ui::locale::Lang::Zh => format!("共 {total} 个"),
-                            },
-                        )),
-                )
-                .child(list)
-                .child(components::hint(
-                    components::button(
-                        "library-merge-open",
-                        match locale::lang() {
-                            crate::ui::locale::Lang::En => {
-                                format!("Merge selected ({checked_count})…")
-                            }
-                            crate::ui::locale::Lang::Zh => {
-                                format!("合并所选 ({checked_count})…")
-                            }
-                        },
-                        checked_count >= 2,
-                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                            let first = this
-                                .library_checked
-                                .iter()
-                                .filter_map(|key| {
-                                    this.library_catalog.iter().find(|entry| &entry.key == key)
-                                })
-                                .next()
-                                .cloned();
-                            if let Some(first) = first {
-                                this.library_merge_name = format!("{}_merged", first.name.trim());
-                                this.library_merge_folder = crate::monitor::normalize_path_string(
-                                    &first.directory.to_string_lossy(),
-                                );
-                                this.refresh_input(InputSlot::LibraryMergeName);
-                                this.refresh_input(InputSlot::LibraryMergeFolder);
-                                this.library_merge_open = true;
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .gap(px(8.0))
+            .child(components::panel_title(locale::t("Libraries", "库")))
+            .child(components::count_chip(entries.len(), theme::primary()))
+            .child(div().flex_1());
+        let filter_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .gap(px(6.0))
+            .children(
+                [
+                    ("lib-filter-all", "All", "全部", "all"),
+                    ("lib-filter-altium", "Altium", "Altium", "altium"),
+                    ("lib-filter-kicad", "KiCad", "KiCad", "kicad"),
+                    ("lib-filter-cadence", "Cadence", "Cadence", "cadence"),
+                ]
+                .into_iter()
+                .map(|(id, en, zh, value)| {
+                    let value = value.to_string();
+                    let selected = filter == value;
+                    let click_value = value.clone();
+                    div().flex_1().min_w(px(0.0)).child(
+                        div()
+                            .id(id)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(30.0))
+                            .w_full()
+                            .rounded(px(theme::RADIUS_SM))
+                            .border(px(theme::BORDER_SM))
+                            .border_color(theme::border())
+                            .bg(if selected {
+                                theme::primary()
+                            } else {
+                                theme::field_bg()
+                            })
+                            .text_size(px(SMALL))
+                            .text_color(if selected {
+                                theme::white()
+                            } else {
+                                theme::text_color()
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                                this.library_target_filter = click_value.clone();
+                                this.library_catalog_loaded = true;
                                 cx.notify();
-                            }
-                        }),
-                    ),
-                    if checked_count >= 2 {
-                        locale::t(
-                            "Combine the ticked libraries into a new library (sources kept)",
-                            "把勾选的库合并成一个新库（源库保留）",
-                        )
-                    } else {
-                        locale::t(
-                            "Tick at least two libraries to merge them",
-                            "勾选至少两个库才能合并",
-                        )
+                            }))
+                            .child(locale::t(en, zh)),
+                    )
+                }),
+            );
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(8.0))
+            .child(header)
+            .child(search_input)
+            .child(filter_row)
+            .child(list);
+        if !self.library_catalog.is_empty() {
+            body = body.child(components::hint(
+                components::button(
+                    "library-merge-open",
+                    match locale::lang() {
+                        crate::ui::locale::Lang::En => {
+                            format!("Merge ticked ({checked_count})…")
+                        }
+                        crate::ui::locale::Lang::Zh => {
+                            format!("合并勾选 ({checked_count})…")
+                        }
                     },
-                    HintArea::StatusBar,
-                    cx,
-                )),
-        )
-        .into_any_element()
+                    checked_count >= 2,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        let first = this
+                            .library_checked
+                            .iter()
+                            .filter_map(|key| {
+                                this.library_catalog.iter().find(|entry| &entry.key == key)
+                            })
+                            .next()
+                            .cloned();
+                        if let Some(first) = first {
+                            this.library_merge_name = format!("{}_merged", first.name.trim());
+                            this.library_merge_folder = crate::monitor::normalize_path_string(
+                                &first.directory.to_string_lossy(),
+                            );
+                            this.refresh_input(InputSlot::LibraryMergeName);
+                            this.refresh_input(InputSlot::LibraryMergeFolder);
+                            this.library_merge_open = true;
+                            this.library_remove_confirm = false;
+                            cx.notify();
+                        }
+                    }),
+                ),
+                if checked_count >= 2 {
+                    locale::t(
+                        "Combine the ticked libraries into a new library (sources kept)",
+                        "把勾选的库合并成一个新库（源库保留）",
+                    )
+                } else {
+                    locale::t(
+                        "Tick at least two libraries to merge them",
+                        "勾选至少两个库才能合并",
+                    )
+                },
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+        components::section_fill(body).into_any_element()
     }
 
     fn library_detail_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -476,6 +665,17 @@ impl SeexUi {
             .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key))
             .cloned();
         let Some(entry) = entry else {
+            let message = if self.library_catalog.is_empty() {
+                locale::t(
+                    "Pick another folder above, or export a library first.",
+                    "在上方换一个文件夹，或者先去导出一个库。",
+                )
+            } else {
+                locale::t(
+                    "Select a library on the left to see its components.",
+                    "在左侧选择一个库，查看里面的元件。",
+                )
+            };
             return components::section_fill(
                 div()
                     .flex()
@@ -485,13 +685,10 @@ impl SeexUi {
                     .min_h(px(0.0))
                     .gap(px(8.0))
                     .child(components::panel_title(locale::t(
-                        "Local libraries",
-                        "本地库",
+                        "Library details",
+                        "库详情",
                     )))
-                    .child(components::empty_state(locale::t(
-                        "Select a library on the left to see its components.",
-                        "在左侧选择一个库，查看里面的元件。",
-                    ))),
+                    .child(components::empty_state(message)),
             )
             .into_any_element();
         };
@@ -508,8 +705,8 @@ impl SeexUi {
         let selected_parts = self.library_part_checked.len();
         let checked = self.library_part_checked.clone();
         let path_text = crate::monitor::normalize_path_string(&entry.directory.to_string_lossy());
+        let read_only = entry.target == "cadence";
 
-        // ---- header ----
         let mut header = div()
             .flex()
             .flex_row()
@@ -536,58 +733,7 @@ impl SeexUi {
                 theme::danger(),
             ));
         }
-        if !entry.exported_at.is_empty() {
-            header = header.child(
-                div()
-                    .text_size(px(SMALL))
-                    .text_color(theme::muted())
-                    .child(entry.exported_at.clone()),
-            );
-        }
-        header = header
-            .child(div().flex_1())
-            .child({
-                let path = path_text.clone();
-                components::hint(
-                    components::small_button(
-                        "library-copy-path",
-                        locale::t("Copy path", "复制路径"),
-                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                            copy_to_clipboard(&path);
-                            this.show_toast_success(locale::t("Path copied", "已复制路径"));
-                            cx.notify();
-                        }),
-                    ),
-                    locale::t("Copy the library folder path", "复制库文件夹路径"),
-                    HintArea::StatusBar,
-                    cx,
-                )
-            })
-            .child({
-                let path = path_text.clone();
-                components::hint(
-                    components::button(
-                        "library-open-folder",
-                        locale::t("Open folder", "打开文件夹"),
-                        true,
-                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
-                            if let Err(error) = crate::ui::pages::export::open_folder(&path) {
-                                this.show_toast_error(format!(
-                                    "{}{error}",
-                                    locale::t("Folder not found: ", "目录不存在：")
-                                ));
-                            }
-                            cx.notify();
-                        }),
-                    ),
-                    locale::t(
-                        "Open the library folder in the file manager",
-                        "在文件管理器中打开库文件夹",
-                    ),
-                    HintArea::StatusBar,
-                    cx,
-                )
-            });
+        header = header.child(div().flex_1());
         if entry.target == "kicad" {
             let name = entry.name.clone();
             let dir = entry.directory.clone();
@@ -614,16 +760,40 @@ impl SeexUi {
                     }),
                 ),
                 locale::t(
-                    "Write this library into KiCad's variable and library tables (or repair the entry)",
-                    "把这个库写入 KiCad 的变量与库表（或修复已有条目）",
+                    "Write this library into KiCad's variable and library tables",
+                    "把这个库写入 KiCad 的变量与库表",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+        {
+            let path = path_text.clone();
+            header = header.child(components::hint(
+                components::button(
+                    "library-open-folder",
+                    locale::t("Open folder", "打开文件夹"),
+                    true,
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if let Err(error) = crate::ui::pages::export::open_folder(&path) {
+                            this.show_toast_error(format!(
+                                "{}{error}",
+                                locale::t("Folder not found: ", "目录不存在：")
+                            ));
+                        }
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Open this library's folder in the file manager",
+                    "在文件管理器中打开这个库的文件夹",
                 ),
                 HintArea::StatusBar,
                 cx,
             ));
         }
 
-        // ---- action row ----
-        let ids_all = entry.part_ids();
+        // ---- main actions ----
         let chosen = chosen_ids(&entry, &checked);
         let chosen_count = chosen.len();
         let mut actions = div()
@@ -641,7 +811,7 @@ impl SeexUi {
             actions = actions.child(components::hint(
                 components::primary_button(
                     "library-update",
-                    locale::t("Update this library…", "更新此库 / 添加元件…"),
+                    locale::t("Add / update parts…", "添加 / 更新元件…"),
                     true,
                     cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                         if let Ok(mut state) = this.state.lock() {
@@ -653,14 +823,14 @@ impl SeexUi {
                         this.refresh_input(InputSlot::LibraryName);
                         this.page = Page::Export;
                         this.show_toast_info(locale::t(
-                            "Export settings point to this library — new parts will be merged into it.",
-                            "导出设置已指向该库，新元件会合并或追加进去。",
+                            "Export settings point to this library — new parts will be added to it.",
+                            "导出设置已指向该库，新元件会加进去。",
                         ));
                         cx.notify();
                     }),
                 ),
                 locale::t(
-                    "Go to Export with this library's target, folder and name filled in",
+                    "Open Export with this library's target, folder and name filled in",
                     "前往导出页，并填好这个库的目标、目录与名称",
                 ),
                 HintArea::StatusBar,
@@ -673,12 +843,8 @@ impl SeexUi {
                 components::button(
                     "library-copy-ids",
                     match locale::lang() {
-                        crate::ui::locale::Lang::En => {
-                            format!("Copy IDs ({chosen_count})")
-                        }
-                        crate::ui::locale::Lang::Zh => {
-                            format!("复制编号 ({chosen_count})")
-                        }
+                        crate::ui::locale::Lang::En => format!("Copy IDs ({chosen_count})"),
+                        crate::ui::locale::Lang::Zh => format!("复制编号 ({chosen_count})"),
                     },
                     !chosen.is_empty(),
                     cx.listener(move |this, _event: &ClickEvent, _window, cx| {
@@ -738,23 +904,6 @@ impl SeexUi {
                 cx,
             ));
         }
-        actions = actions.child(components::hint(
-            components::button(
-                "library-export-csv",
-                locale::t("Export list CSV…", "导出清单 CSV…"),
-                !entry.parts.is_empty(),
-                cx.listener(|this, _event: &ClickEvent, _window, cx| {
-                    this.start_file_dialog(FileDialogKind::SaveLibraryCsv, cx);
-                    cx.notify();
-                }),
-            ),
-            locale::t(
-                "Save this library's parts as a CSV file",
-                "把这个库的元件清单保存为 CSV 文件",
-            ),
-            HintArea::StatusBar,
-            cx,
-        ));
 
         // ---- parts table ----
         let visible_ids: Vec<String> = visible_parts
@@ -786,21 +935,24 @@ impl SeexUi {
                             this.library_part_checked.insert(id.clone());
                         }
                     }
+                    this.library_remove_confirm = false;
                     cx.notify();
                 }),
             ))
             .child(
                 div()
-                    .w(px(104.0))
+                    .w(px(96.0))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .text_size(px(SMALL))
                     .text_color(theme::muted())
                     .child(locale::t("ID", "编号")),
             )
             .child(
                 div()
-                    .w(px(190.0))
+                    .w(px(170.0))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .text_size(px(SMALL))
                     .text_color(theme::muted())
                     .child(locale::t("Name", "名称")),
@@ -809,21 +961,45 @@ impl SeexUi {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
+                    .whitespace_nowrap()
                     .text_size(px(SMALL))
                     .text_color(theme::muted())
                     .child(locale::t("Description", "描述")),
             );
         if selected_parts > 0 {
-            table_header = table_header.child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(SMALL))
-                    .text_color(theme::primary())
-                    .child(match locale::lang() {
-                        crate::ui::locale::Lang::En => format!("{selected_parts} ticked"),
-                        crate::ui::locale::Lang::Zh => format!("已勾选 {selected_parts}"),
-                    }),
-            );
+            let remove_label = match locale::lang() {
+                crate::ui::locale::Lang::En => format!("Remove ({selected_parts})…"),
+                crate::ui::locale::Lang::Zh => format!("移除 ({selected_parts})…"),
+            };
+            if read_only {
+                table_header = table_header.child(components::hint(
+                    danger_button("library-remove-open", &remove_label, false, |_, _, _| {}),
+                    locale::t(
+                        "Cadence libraries can only be read here",
+                        "Cadence 库在这里只能查看，不能直接修改",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
+                ));
+            } else {
+                table_header = table_header.child(components::hint(
+                    danger_button(
+                        "library-remove-open",
+                        &remove_label,
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.library_remove_confirm = true;
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Remove the ticked components from this library",
+                        "把这个库里勾选的元件移除",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
+                ));
+            }
         }
 
         let mut rows = div()
@@ -836,7 +1012,7 @@ impl SeexUi {
             .overflow_y_scroll();
         if visible_parts.is_empty() {
             rows = rows.child(components::empty_state(locale::t(
-                "No components in this library yet.",
+                "No components in this library.",
                 "这个库里还没有元件。",
             )));
         }
@@ -864,12 +1040,13 @@ impl SeexUi {
                         } else {
                             this.library_part_checked.insert(toggle_key.clone());
                         }
+                        this.library_remove_confirm = false;
                         cx.notify();
                     }),
                 ))
                 .child(
                     div()
-                        .w(px(104.0))
+                        .w(px(96.0))
                         .flex_shrink_0()
                         .text_size(px(BODY))
                         .font_weight(FontWeight::BOLD)
@@ -884,7 +1061,7 @@ impl SeexUi {
                 )
                 .child(
                     div()
-                        .w(px(190.0))
+                        .w(px(170.0))
                         .flex_shrink_0()
                         .text_size(px(BODY))
                         .text_color(theme::text_color())
@@ -911,12 +1088,93 @@ impl SeexUi {
             rows = rows.child(row);
         }
 
+        let confirm_bar = if self.library_remove_confirm && selected_parts > 0 && !read_only {
+            let entry_for_remove = entry.clone();
+            let ids_for_remove: Vec<String> = checked.iter().cloned().collect();
+            let ids_count = ids_for_remove.len();
+            let name = entry.name.clone();
+            Some(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(10.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(theme::RADIUS_SM))
+                    .bg(theme::chip_bg(theme::danger()))
+                    .border(px(theme::BORDER_SM))
+                    .border_color(theme::danger())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(SMALL))
+                            .text_color(theme::text_color())
+                            .child(match locale::lang() {
+                                crate::ui::locale::Lang::En => format!(
+                                    "Remove {} from {name}? Their symbol and footprint files are deleted from disk; this cannot be undone.",
+                                    count_components(ids_count)
+                                ),
+                                crate::ui::locale::Lang::Zh => format!(
+                                    "从 {name} 移除 {} 吗？对应的符号和封装文件会从磁盘删除，操作不可撤销。",
+                                    count_components(ids_count)
+                                ),
+                            }),
+                    )
+                    .child(components::button(
+                        "library-remove-cancel",
+                        locale::t("Cancel", "取消"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.library_remove_confirm = false;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(danger_button(
+                        "library-remove-confirm",
+                        locale::t("Remove now", "确认移除"),
+                        true,
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            match crate::library_edit::remove_parts(
+                                &entry_for_remove,
+                                &ids_for_remove,
+                            ) {
+                                Ok(_) => {
+                                    this.library_catalog_loaded = false;
+                                    this.library_part_checked.clear();
+                                    this.library_remove_confirm = false;
+                                    this.show_toast_success(match locale::lang() {
+                                        crate::ui::locale::Lang::En => format!(
+                                            "Removed {} from {name}",
+                                            count_components(ids_count)
+                                        ),
+                                        crate::ui::locale::Lang::Zh => format!(
+                                            "已从 {name} 移除 {}",
+                                            count_components(ids_count)
+                                        ),
+                                    });
+                                }
+                                Err(error) => {
+                                    this.library_remove_confirm = false;
+                                    this.show_toast_error(error.to_string());
+                                }
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            )
+        } else {
+            None
+        };
+
         let path_hint = if entry.has_manifest {
             locale::t("exported by seex", "seex 导出")
         } else {
             locale::t("found on disk", "本地发现")
         };
-        let body = div()
+        let mut body = div()
             .flex()
             .flex_col()
             .w_full()
@@ -939,13 +1197,33 @@ impl SeexUi {
                             .text_ellipsis()
                             .text_size(px(SMALL))
                             .text_color(theme::muted())
-                            .child(format!(
-                                "{path_text}  ·  {}",
-                                locale::t(path_hint, path_hint)
-                            )),
+                            .child(if entry.exported_at.is_empty() {
+                                format!("{path_text}  ·  {}", locale::t(path_hint, path_hint))
+                            } else {
+                                format!(
+                                    "{path_text}  ·  {}  ·  {}",
+                                    locale::t(path_hint, path_hint),
+                                    entry.exported_at
+                                )
+                            }),
                     ),
             )
-            .child(actions)
+            .child(actions);
+        if let Some(bar) = confirm_bar {
+            body = body.child(bar);
+        }
+        if read_only {
+            body = body.child(
+                div()
+                    .text_size(px(SMALL))
+                    .text_color(theme::muted())
+                    .child(locale::t(
+                        "Cadence libraries can only be viewed here. Use OrCAD Capture to edit them.",
+                        "Cadence 库在这里只能查看；需要修改请在 OrCAD Capture 里操作。",
+                    )),
+            );
+        }
+        body = body
             .child(div().w_full().h(px(1.0)).bg(theme::subtle_border()))
             .child(table_header)
             .child(rows);

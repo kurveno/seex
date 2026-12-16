@@ -157,17 +157,12 @@ pub enum FileDialogKind {
     LibraryFolder,
     /// Output folder for merging local libraries.
     LibraryMergeFolder,
-    /// Save a library part list as CSV.
-    SaveLibraryCsv,
 }
 
 impl FileDialogKind {
     /// Whether the dialog picks a folder rather than a file.
     pub fn wants_folder(self) -> bool {
-        !matches!(
-            self,
-            FileDialogKind::SaveCsv | FileDialogKind::PickOlb | FileDialogKind::SaveLibraryCsv
-        )
+        !matches!(self, FileDialogKind::SaveCsv | FileDialogKind::PickOlb)
     }
 }
 
@@ -264,14 +259,15 @@ pub struct SeexUi {
     pub pin_on_top: bool,
     /// Collect page: the clipboard history drawer is shown.
     pub show_history: bool,
-    /// Library manager state: folders to scan (persisted), the scanned catalog
-    /// and the current view/selection.
-    pub library_roots: Vec<String>,
+    /// Library manager state: the one folder to scan (persisted), the scanned
+    /// catalog and the current view/selection.
+    pub library_folder: String,
     pub library_catalog: Vec<crate::library_catalog::LibraryEntry>,
     pub library_catalog_loaded: bool,
     pub library_selected: Option<String>,
     pub library_checked: std::collections::BTreeSet<String>,
     pub library_part_checked: std::collections::BTreeSet<String>,
+    pub library_remove_confirm: bool,
     pub library_query: String,
     pub library_target_filter: String,
     pub library_merge_open: bool,
@@ -640,12 +636,13 @@ impl SeexUi {
             page: Page::Monitor,
             pin_on_top: false,
             show_history: false,
-            library_roots: config.library_roots.clone(),
+            library_folder: config.library_folder.clone(),
             library_catalog: Vec::new(),
             library_catalog_loaded: false,
             library_selected: None,
             library_checked: Default::default(),
             library_part_checked: Default::default(),
+            library_remove_confirm: false,
             library_query: String::new(),
             library_target_filter: "all".to_string(),
             library_merge_open: false,
@@ -1181,7 +1178,6 @@ impl SeexUi {
                 | FileDialogKind::PickCadenceRoot
                 | FileDialogKind::LibraryFolder
                 | FileDialogKind::LibraryMergeFolder => dialog.pick_folder(),
-                FileDialogKind::SaveLibraryCsv => dialog.add_filter("CSV", &["csv"]).save_file(),
                 FileDialogKind::PickOlb => {
                     if let Some(name) = name {
                         dialog = dialog.set_file_name(name);
@@ -1204,7 +1200,7 @@ impl SeexUi {
             FileDialogKind::PickOlb => Some(InputSlot::CadenceOlb),
             FileDialogKind::PickCadenceRoot => Some(InputSlot::CadenceRoot),
             FileDialogKind::LibraryMergeFolder => Some(InputSlot::LibraryMergeFolder),
-            FileDialogKind::LibraryFolder | FileDialogKind::SaveLibraryCsv => None,
+            FileDialogKind::LibraryFolder => None,
         }
     }
 
@@ -1219,16 +1215,8 @@ impl SeexUi {
             FileDialogKind::PickCadenceFolder(field) => field.value(&state),
             FileDialogKind::PickOlb => PathField::Symbols.value(&state),
             FileDialogKind::PickCadenceRoot => state.export_cadence_root.clone(),
-            FileDialogKind::LibraryFolder => String::new(),
+            FileDialogKind::LibraryFolder => self.library_folder.clone(),
             FileDialogKind::LibraryMergeFolder => self.library_merge_folder.clone(),
-            FileDialogKind::SaveLibraryCsv => self
-                .library_selected
-                .as_ref()
-                .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key))
-                .map(|entry| {
-                    crate::monitor::normalize_path_string(&entry.directory.to_string_lossy())
-                })
-                .unwrap_or_default(),
         }
     }
 
@@ -1254,7 +1242,10 @@ impl SeexUi {
                 let path = crate::monitor::normalize_path_string(&path.to_string_lossy());
                 match result.kind {
                     FileDialogKind::LibraryFolder => {
-                        self.remember_library_root(&path);
+                        self.remember_library_folder(&path);
+                        self.library_selected = None;
+                        self.library_part_checked.clear();
+                        self.library_remove_confirm = false;
                         self.library_catalog_loaded = false;
                         applied = true;
                         continue;
@@ -1262,35 +1253,6 @@ impl SeexUi {
                     FileDialogKind::LibraryMergeFolder => {
                         self.library_merge_folder = path;
                         self.inputs.remove(&InputSlot::LibraryMergeFolder);
-                        applied = true;
-                        continue;
-                    }
-                    FileDialogKind::SaveLibraryCsv => {
-                        let target = if path.to_ascii_lowercase().ends_with(".csv") {
-                            path
-                        } else {
-                            format!("{path}.csv")
-                        };
-                        let entry = self.library_selected.as_ref().and_then(|key| {
-                            self.library_catalog.iter().find(|entry| &entry.key == key)
-                        });
-                        let Some(entry) = entry else {
-                            self.show_toast_error(locale::t(
-                                "Select a library first",
-                                "请先选择一个库",
-                            ));
-                            applied = true;
-                            continue;
-                        };
-                        match std::fs::write(&target, crate::library_catalog::parts_csv(entry)) {
-                            Ok(()) => {
-                                self.show_toast_success(format!(
-                                    "{}: {target}",
-                                    locale::t("List exported", "已导出清单")
-                                ));
-                            }
-                            Err(error) => self.show_toast_error(error.to_string()),
-                        }
                         applied = true;
                         continue;
                     }
@@ -1333,9 +1295,7 @@ impl SeexUi {
                                 Err(error) => bind_error = Some(Some(error.to_string())),
                             }
                         }
-                        FileDialogKind::LibraryFolder
-                        | FileDialogKind::LibraryMergeFolder
-                        | FileDialogKind::SaveLibraryCsv => {}
+                        FileDialogKind::LibraryFolder | FileDialogKind::LibraryMergeFolder => {}
                     }
                 }
                 // Drop the cached box so the next frame seeds it from the value
@@ -1386,38 +1346,26 @@ impl SeexUi {
         }
     }
 
-    /// Remembers a folder for the library manager to scan (deduplicated).
-    pub fn remember_library_root(&mut self, path: &str) {
+    /// Points the library manager at one folder to scan; remembered in config.
+    pub fn remember_library_folder(&mut self, path: &str) {
         let normalized = crate::monitor::normalize_path_string(path.trim());
         if normalized.is_empty() {
             return;
         }
-        if self
-            .library_roots
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&normalized))
-        {
+        if self.library_folder.eq_ignore_ascii_case(&normalized) {
             return;
         }
-        self.library_roots.push(normalized);
+        self.library_folder = normalized;
         self.mark_config_dirty();
     }
 
-    /// Rescans the remembered export folders and extra library roots.
+    /// Rescans the chosen library folder.
     pub fn refresh_library_catalog(&mut self) {
-        let mut roots = self.library_roots.clone();
-        if let Ok(state) = self.state.lock() {
-            for path in [
-                &state.export_output_path,
-                &state.export_altium_path,
-                &state.export_kicad_path,
-                &state.export_cadence_path,
-            ] {
-                if !path.trim().is_empty() {
-                    roots.push(path.clone());
-                }
-            }
-        }
+        let roots: Vec<String> = if self.library_folder.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![self.library_folder.clone()]
+        };
         self.library_catalog = crate::library_catalog::scan(&roots);
         self.library_catalog_loaded = true;
         if let Some(selected) = &self.library_selected {
@@ -1445,6 +1393,9 @@ impl SeexUi {
         } else {
             self.library_part_checked.clear();
         }
+        if self.library_part_checked.is_empty() {
+            self.library_remove_confirm = false;
+        }
     }
 
     /// Watches the background merge thread and reports its result once.
@@ -1458,7 +1409,16 @@ impl SeexUi {
         }
         self.library_task_seen = task.version;
         if task.success {
-            self.remember_library_root(&task.out_dir);
+            let inside = !self.library_folder.trim().is_empty()
+                && crate::monitor::normalize_path_string(&task.out_dir)
+                    .to_ascii_lowercase()
+                    .starts_with(
+                        &crate::monitor::normalize_path_string(&self.library_folder)
+                            .to_ascii_lowercase(),
+                    );
+            if !inside {
+                self.remember_library_folder(&task.out_dir);
+            }
             self.library_catalog_loaded = false;
             self.library_checked.clear();
             self.library_merge_open = false;
@@ -1480,7 +1440,7 @@ impl SeexUi {
                 self.schematic_fill_color,
                 self.font_latin_choice.clone(),
                 self.font_han_choice.clone(),
-                self.library_roots.clone(),
+                self.library_folder.clone(),
             )
             .save();
         }
@@ -2125,7 +2085,7 @@ pub fn snapshot_config(
     schematic_fill_color: Option<[u8; 3]>,
     latin_font: Option<String>,
     han_font: Option<String>,
-    library_roots: Vec<String>,
+    library_folder: String,
 ) -> AppConfig {
     AppConfig {
         export: ExportConfig {
@@ -2168,7 +2128,7 @@ pub fn snapshot_config(
         theme,
         latin_font,
         han_font,
-        library_roots,
+        library_folder,
     }
 }
 

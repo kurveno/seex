@@ -463,7 +463,7 @@ impl SeexUi {
                 cadence_new_library: state.export_cadence_new_library,
             }
         };
-        self.remember_library_root(&request.output_path);
+        self.remember_library_folder(&request.output_path);
         self.library_catalog_loaded = false;
         crate::exporter::spawn_export(std::sync::Arc::clone(&self.state), request);
     }
