@@ -88,6 +88,8 @@ pub struct MonitorState {
     pub export_cadence_new_library: bool,
     /// Rebuild downloaded 3D models without the EasyEDA logo.
     pub export_remove_model_logo: bool,
+    /// Auto-register exported KiCad libraries in KiCad's library tables.
+    pub export_kicad_register: bool,
     pub matched_save_path: String,
     pub bom_language: String,
     pub bom_running: bool,
@@ -133,6 +135,7 @@ impl MonitorState {
             export_cadence_keep_model_logo: false,
             export_cadence_new_library: false,
             export_remove_model_logo: true,
+            export_kicad_register: true,
             matched_save_path: default_save_path("matched.csv"),
             bom_language: "chinese".to_string(),
             bom_running: false,
@@ -436,6 +439,10 @@ impl MonitorState {
 
     pub fn set_export_remove_model_logo(&mut self, remove: bool) {
         self.export_remove_model_logo = remove;
+    }
+
+    pub fn set_export_kicad_register(&mut self, register: bool) {
+        self.export_kicad_register = register;
     }
 
     pub fn set_export_merge(&mut self, merge: bool) {

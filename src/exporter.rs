@@ -53,6 +53,8 @@ pub struct ExportRequest {
     pub cadence_new_library: bool,
     /// Rebuild downloaded 3D models without the EasyEDA logo (on by default).
     pub remove_model_logo: bool,
+    /// Write the exported KiCad library into KiCad's library tables.
+    pub kicad_register: bool,
 }
 
 pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
@@ -120,8 +122,8 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                 .map_err(|e| e.to_string())?;
                 let mut message = format_kicad_summary(&req, &summary, started_at.elapsed());
                 // KiCad only sees the library once its tables and variable name the
-                // folder; do that here so nobody has to edit KiCad's settings by hand.
-                if summary.success > 0 || summary.skipped > 0 {
+                // folder; do that here unless the user prefers registering by hand.
+                if req.kicad_register && (summary.success > 0 || summary.skipped > 0) {
                     if let Some(note) = crate::kicad::register::register_library(
                         &resolve_library_name(&req),
                         &summary.output,
@@ -849,6 +851,7 @@ mod saved_config_export {
             cadence_keep_model_logo: config.cadence_keep_model_logo,
             cadence_new_library: config.cadence_new_library,
             remove_model_logo: config.remove_model_logo,
+            kicad_register: config.kicad_register,
         };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()

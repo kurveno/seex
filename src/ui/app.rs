@@ -2136,6 +2136,7 @@ pub fn apply_config_to_state(config: &AppConfig, state: &mut MonitorState) {
     state.export_cadence_keep_model_logo = config.export.cadence_keep_model_logo;
     state.export_cadence_new_library = config.export.cadence_new_library;
     state.set_export_remove_model_logo(config.export.remove_model_logo);
+    state.set_export_kicad_register(config.export.kicad_register);
     state.set_matched_save_path(config.monitor.matched_save_path.clone());
     state.set_bom_language(config.monitor.bom_language.clone());
 }
@@ -2178,6 +2179,7 @@ pub fn snapshot_config(
             cadence_keep_model_logo: state.export_cadence_keep_model_logo,
             cadence_new_library: state.export_cadence_new_library,
             remove_model_logo: state.export_remove_model_logo,
+            kicad_register: state.export_kicad_register,
         },
         monitor: MonitorConfig {
             matched_save_path: state.matched_save_path.clone(),

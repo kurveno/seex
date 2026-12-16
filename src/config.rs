@@ -89,6 +89,8 @@ pub struct ExportConfig {
     pub cadence_new_library: bool,
     /// Rebuild downloaded 3D models without the EasyEDA logo; on unless turned off.
     pub remove_model_logo: bool,
+    /// Register exported KiCad libraries in KiCad's library tables automatically.
+    pub kicad_register: bool,
 }
 
 impl Default for ExportConfig {
@@ -121,6 +123,7 @@ impl Default for ExportConfig {
             cadence_keep_model_logo: false,
             cadence_new_library: false,
             remove_model_logo: true,
+            kicad_register: true,
         }
     }
 }

@@ -461,6 +461,7 @@ impl SeexUi {
                 // This page has one logo switch for every target.
                 cadence_keep_model_logo: !state.export_remove_model_logo,
                 cadence_new_library: state.export_cadence_new_library,
+                kicad_register: state.export_kicad_register,
             }
         };
         self.library_catalog_loaded = false;
@@ -737,7 +738,17 @@ impl SeexUi {
     }
 
     fn export_settings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (target, mode, merge, append, continue_on_error, force, english, remove_logo) = self
+        let (
+            target,
+            mode,
+            merge,
+            append,
+            continue_on_error,
+            force,
+            english,
+            remove_logo,
+            kicad_register,
+        ) = self
             .state
             .lock()
             .map(|state| {
@@ -754,6 +765,7 @@ impl SeexUi {
                     state.export_force,
                     state.export_lcsc_english,
                     state.export_remove_model_logo,
+                    state.export_kicad_register,
                 )
             })
             .unwrap_or_default();
@@ -935,6 +947,30 @@ impl SeexUi {
                     cx,
                 ));
             }
+        }
+
+        if target == "kicad" {
+            toggles = toggles.child(components::hint(
+                components::selectable(
+                    "toggle-kicad-register",
+                    locale::t("Register KiCad", "注册 KiCad"),
+                    kicad_register,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            let next = !state.export_kicad_register;
+                            state.set_export_kicad_register(next);
+                        }
+                        this.mark_config_dirty();
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Register KiCad: add this library to KiCad's library tables automatically (turn off to register later from Libraries)",
+                    "注册 KiCad：自动把这个库写入 KiCad 的库表（关闭后可稍后在库管理页手动注册）",
+                ),
+                HintArea::ExportToggles,
+                cx,
+            ));
         }
 
         toggles = toggles
