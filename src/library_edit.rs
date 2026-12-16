@@ -406,56 +406,77 @@ fn remove_kicad(entry: &LibraryEntry, wanted: &Wanted) -> Result<RemoveSummary> 
 
 fn remove_altium(entry: &LibraryEntry, wanted: &Wanted) -> Result<RemoveSummary> {
     let mut summary = RemoveSummary::default();
+    let mut removed_footprints: BTreeSet<String> = BTreeSet::new();
+    let mut remaining_footprints: BTreeSet<String> = BTreeSet::new();
+
+    // Pass 1: remove matching symbols from .SchLib files and remember which
+    // footprints they referenced (MODELNAME) and which ones the kept symbols
+    // still reference.
     for file in &entry.files {
-        if !file.is_file() {
+        if !file.is_file() || file_ext(file) != "schlib" {
             continue;
         }
-        match file_ext(file).as_str() {
-            "schlib" => {
-                let records = crate::altium::merge::read_schlib_records(file)?;
-                let before = records.len();
-                let kept: Vec<_> = records
-                    .into_iter()
-                    .filter(|record| {
-                        let identity_matches = record
-                            .identity
-                            .as_ref()
-                            .is_some_and(|id| wanted.ids.contains(&id.to_ascii_uppercase()));
-                        !(identity_matches || wanted.matches_name(&record.name))
-                    })
-                    .collect();
-                if kept.len() == before {
-                    continue;
+        let records = crate::altium::merge::read_schlib_records(file)?;
+        let before = records.len();
+        let mut kept = Vec::with_capacity(records.len());
+        for record in records {
+            let identity_matches = record
+                .identity
+                .as_ref()
+                .is_some_and(|id| wanted.ids.contains(&id.to_ascii_uppercase()));
+            let matches = identity_matches || wanted.matches_name(&record.name);
+            let footprints = crate::altium::merge::schlib_footprint_model_names(&record.data);
+            if matches {
+                for name in footprints {
+                    removed_footprints.insert(name.trim().to_ascii_lowercase());
                 }
-                if kept.is_empty() {
-                    fs::remove_file(file)?;
-                } else {
-                    let temp = temp_sibling(file);
-                    crate::altium::merge::write_schlib_records(&kept, &temp)?;
-                    swap_in(&temp, file)?;
+            } else {
+                for name in footprints {
+                    remaining_footprints.insert(name.trim().to_ascii_lowercase());
                 }
-                summary.files_changed += 1;
+                kept.push(record);
             }
-            "pcblib" => {
-                let mut library = crate::altium::merge::read_pcblib_records(file)?;
-                let before = library.components.len();
-                library
-                    .components
-                    .retain(|component| !wanted.matches_name(&component.name));
-                if library.components.len() == before {
-                    continue;
-                }
-                if library.components.is_empty() {
-                    fs::remove_file(file)?;
-                } else {
-                    let temp = temp_sibling(file);
-                    crate::altium::merge::write_pcblib_records(&library, &temp)?;
-                    swap_in(&temp, file)?;
-                }
-                summary.files_changed += 1;
-            }
-            _ => {}
         }
+        if kept.len() == before {
+            continue;
+        }
+        if kept.is_empty() {
+            fs::remove_file(file)?;
+        } else {
+            let temp = temp_sibling(file);
+            crate::altium::merge::write_schlib_records(&kept, &temp)?;
+            swap_in(&temp, file)?;
+        }
+        summary.files_changed += 1;
+    }
+
+    // Pass 2: remove matching footprints from .PcbLib files. A footprint that
+    // was linked from a removed symbol is deleted too, unless a remaining
+    // symbol still points at the same footprint.
+    for file in &entry.files {
+        if !file.is_file() || file_ext(file) != "pcblib" {
+            continue;
+        }
+        let mut library = crate::altium::merge::read_pcblib_records(file)?;
+        let before = library.components.len();
+        library.components.retain(|component| {
+            if wanted.matches_name(&component.name) {
+                return false;
+            }
+            let name = component.name.trim().to_ascii_lowercase();
+            !(removed_footprints.contains(&name) && !remaining_footprints.contains(&name))
+        });
+        if library.components.len() == before {
+            continue;
+        }
+        if library.components.is_empty() {
+            fs::remove_file(file)?;
+        } else {
+            let temp = temp_sibling(file);
+            crate::altium::merge::write_pcblib_records(&library, &temp)?;
+            swap_in(&temp, file)?;
+        }
+        summary.files_changed += 1;
     }
     Ok(summary)
 }
@@ -744,6 +765,141 @@ mod tests {
         );
         let manifest = read_manifest(&manifest_path(&dir, "demo")).unwrap();
         assert_eq!(manifest.parts, vec!["C428472".to_string()]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_altium_symbol_also_removes_its_package_footprint() {
+        let root = temp_root("altium-links");
+        let dir = root.join("real");
+        fs::create_dir_all(&dir).unwrap();
+        use crate::altium::schlib::{
+            SchlibMetadata, SchlibParameter, build_component_from_payload_with_metadata,
+        };
+        let symbol_payload: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/easyeda_symbol.json")).unwrap();
+        let footprint_payload: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/easyeda_footprint.json")).unwrap();
+        let ufqfn = "UFQFPN-28_L4.0-W4.0-P0.50-BL";
+        let lqfp = "LQFP-48_L7.0-W7.0-P0.50-LS9.0-BL";
+        let make_component = |name: &str, id: &str, footprint: &str| {
+            let metadata = SchlibMetadata {
+                description: Some(format!("Real part {id}")),
+                designator: Some("U?".to_string()),
+                comment: Some(name.to_string()),
+                parameters: vec![SchlibParameter {
+                    name: "SEEX_COMPONENT_ID".to_string(),
+                    value: id.to_string(),
+                }],
+                footprint_model_name: Some(footprint.to_string()),
+                footprint_library_file: Some("real.PcbLib".to_string()),
+            };
+            build_component_from_payload_with_metadata(&symbol_payload, name, &metadata).unwrap()
+        };
+        let sch_records = [
+            crate::altium::merge::schlib_record_from_component(&make_component(
+                "STM32G031G8U6",
+                "C432211",
+                ufqfn,
+            ))
+            .unwrap(),
+            crate::altium::merge::schlib_record_from_component(&make_component(
+                "STM32F103CBT6",
+                "C8304",
+                lqfp,
+            ))
+            .unwrap(),
+            crate::altium::merge::schlib_record_from_component(&make_component(
+                "STM32F103C8T6",
+                "C8734",
+                lqfp,
+            ))
+            .unwrap(),
+        ];
+        crate::altium::merge::write_schlib_records(&sch_records, &dir.join("real.SchLib")).unwrap();
+
+        let mut pcb_library = crate::altium::pcblib::PcbLibrary::default();
+        for name in [ufqfn, lqfp, "Orphan_Footprint"] {
+            let mut built =
+                crate::altium::footprint::build_pcblib_from_payload(&footprint_payload, name, None)
+                    .unwrap();
+            built.components[0].name = name.to_string();
+            pcb_library.components.extend(built.components);
+        }
+        let pcb_records = crate::altium::merge::pcblib_records_from_library(&pcb_library).unwrap();
+        crate::altium::merge::write_pcblib_records(&pcb_records, &dir.join("real.PcbLib")).unwrap();
+        record_export_manifest(
+            "altium",
+            "real",
+            &dir.to_string_lossy(),
+            &[
+                "C432211".to_string(),
+                "C8304".to_string(),
+                "C8734".to_string(),
+            ],
+            "Total: 3 | Skipped: 0 | Success: 3 | Failed: 0",
+            false,
+        )
+        .unwrap();
+
+        let entry = scan(&[dir.to_string_lossy().to_string()])
+            .into_iter()
+            .find(|entry| entry.name == "real")
+            .unwrap();
+        assert_eq!(entry.parts.len(), 4);
+        assert_eq!(entry.parts[0].id, "C432211");
+        assert_eq!(entry.parts[0].name, "STM32G031G8U6");
+        assert_eq!(entry.parts[3].id, "");
+        assert_eq!(entry.parts[3].name, "Orphan_Footprint");
+
+        // A footprint-only entry (for example left behind by an older buggy
+        // removal) is listed and can be removed by itself without touching
+        // the schematic symbols.
+        remove_parts(&entry, &[part("", "Orphan_Footprint")]).unwrap();
+        assert_eq!(
+            crate::altium::merge::read_schlib_records(&dir.join("real.SchLib"))
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            crate::altium::merge::read_pcblib_records(&dir.join("real.PcbLib"))
+                .unwrap()
+                .components
+                .len(),
+            2
+        );
+
+        // Remove the STM32G031G8U6 symbol: its UFQFPN-28 footprint goes too,
+        // while LQFP-48 stays because the other two symbols still use it.
+        remove_parts(&entry, &[part("C432211", "STM32G031G8U6")]).unwrap();
+        let sch = crate::altium::merge::read_schlib_records(&dir.join("real.SchLib")).unwrap();
+        assert_eq!(sch.len(), 2);
+        assert!(sch.iter().all(|record| record.name != "STM32G031G8U6"));
+        let pcb = crate::altium::merge::read_pcblib_records(&dir.join("real.PcbLib")).unwrap();
+        assert_eq!(pcb.components.len(), 1);
+        assert_eq!(pcb.components[0].name, lqfp);
+
+        // Removing one of the two symbols sharing LQFP-48 must keep the
+        // footprint for the remaining symbol.
+        let entry = scan(&[dir.to_string_lossy().to_string()])
+            .into_iter()
+            .find(|entry| entry.name == "real")
+            .unwrap();
+        remove_parts(&entry, &[part("C8304", "STM32F103CBT6")]).unwrap();
+        let pcb = crate::altium::merge::read_pcblib_records(&dir.join("real.PcbLib")).unwrap();
+        assert_eq!(pcb.components.len(), 1);
+        assert_eq!(pcb.components[0].name, lqfp);
+
+        // Removing the last symbol that uses the footprint removes it and the
+        // now-empty library files.
+        let entry = scan(&[dir.to_string_lossy().to_string()])
+            .into_iter()
+            .find(|entry| entry.name == "real")
+            .unwrap();
+        remove_parts(&entry, &[part("C8734", "STM32F103C8T6")]).unwrap();
+        assert!(!dir.join("real.SchLib").exists());
+        assert!(!dir.join("real.PcbLib").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -405,6 +405,55 @@ fn inspect_parts(
         }
     }
 
+    // Altium footprints are named after the package, not the schematic
+    // symbol, and are linked from the symbol's implementation records. Add
+    // footprint-only library entries (for example leftovers from an older
+    // removal) so they can be inspected and removed too.
+    if target == "altium" {
+        let schlibs: Vec<&PathBuf> = files
+            .iter()
+            .filter(|path| file_ext(path) == "schlib" && path.is_file())
+            .collect();
+        if !schlibs.is_empty() {
+            let mut referenced: BTreeSet<String> = BTreeSet::new();
+            for file in &schlibs {
+                if let Ok(records) = crate::altium::merge::read_schlib_records(file) {
+                    for record in records {
+                        for name in crate::altium::merge::schlib_footprint_model_names(&record.data)
+                        {
+                            referenced.insert(name.trim().to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+            for file in files {
+                if file_ext(file) != "pcblib" || !file.is_file() {
+                    continue;
+                }
+                let Ok(inspection) = crate::library_tools::read_library(file) else {
+                    continue;
+                };
+                for row in inspection.rows {
+                    let name = row.name.trim();
+                    if name.is_empty()
+                        || referenced.contains(&name.to_ascii_lowercase())
+                        || parts
+                            .iter()
+                            .any(|part| part.name.eq_ignore_ascii_case(name))
+                    {
+                        continue;
+                    }
+                    parts.push(LibraryPart {
+                        id: String::new(),
+                        name: row.name,
+                        description: row.description,
+                        failed: false,
+                    });
+                }
+            }
+        }
+    }
+
     // Footprint-only KiCad libraries (.pretty without a .kicad_sym) still get
     // a component list, one row per .kicad_mod, so they can be browsed and
     // edited like any other library.

@@ -341,6 +341,36 @@ pub(crate) fn pcblib_records_from_library(library: &PcbLibrary) -> Result<Pcblib
     result
 }
 
+/// Footprint model names referenced by a schematic component's implementation
+/// records (`RECORD=45`, `MODELNAME`), lowercased. Altium footprint library
+/// components are named after the footprint model, which is usually not the
+/// same as the schematic symbol's name (e.g. a package name).
+pub(crate) fn schlib_footprint_model_names(data: &[u8]) -> Vec<String> {
+    let Ok(blocks) = parse_block_stream(data, "SchLib component data") else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for block in blocks {
+        if block.flags != 0 {
+            continue;
+        }
+        let pairs = parse_param_pairs(&schlib_cstring_text(block.payload));
+        if param_value(&pairs, "RECORD") != Some("45") {
+            continue;
+        }
+        if let Some(name) = param_value(&pairs, "MODELNAME")
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            && !names
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(name))
+        {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
 pub(crate) fn read_schlib_records(path: &Path) -> Result<Vec<SchlibRecord>> {
     let file =
         File::open(path).map_err(|e| crate::text_export::io_error("read library", path, e))?;
