@@ -463,6 +463,8 @@ impl SeexUi {
                 cadence_new_library: state.export_cadence_new_library,
             }
         };
+        self.remember_library_root(&request.output_path);
+        self.library_catalog_loaded = false;
         crate::exporter::spawn_export(std::sync::Arc::clone(&self.state), request);
     }
 
@@ -1181,7 +1183,7 @@ impl SeexUi {
 
 /// Opens a folder in the desktop's file manager. Returns the offending path
 /// when it does not exist or the file manager could not be started.
-fn open_folder(path: &str) -> Result<(), String> {
+pub(crate) fn open_folder(path: &str) -> Result<(), String> {
     let trimmed = path.trim().trim_matches('"');
     if trimmed.is_empty() {
         return Err(path.to_string());

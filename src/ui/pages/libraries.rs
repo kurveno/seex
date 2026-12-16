@@ -1,0 +1,1248 @@
+//! The Libraries page (`库管理`): browse the local libraries seex has exported,
+//! see which components are inside, send them back to Collect, update the
+//! library, inspect it in KiCad, or merge several libraries of the same target
+//! into a new one.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::*;
+
+use crate::library_catalog::{LibraryEntry, LibraryPart};
+use crate::ui::app::{FileDialogKind, HintArea, InputSlot, Page, SeexUi, copy_to_clipboard};
+use crate::ui::{components, locale, theme};
+
+const BODY: f32 = 20.0;
+const SMALL: f32 = 14.0;
+const LIST_PANEL_WIDTH: f32 = 390.0;
+
+fn target_label(target: &str) -> &'static str {
+    match target {
+        "kicad" => "KiCad",
+        "cadence" => "Cadence",
+        _ => "Altium",
+    }
+}
+
+fn target_color(target: &str) -> Rgba {
+    match target {
+        "kicad" => theme::success(),
+        "cadence" => theme::accent(),
+        _ => theme::primary(),
+    }
+}
+
+fn checkbox(
+    id: impl Into<ElementId>,
+    checked: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(26.0))
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .bg(if checked {
+            theme::primary()
+        } else {
+            theme::field_bg()
+        })
+        .border(px(theme::BORDER_SM))
+        .border_color(theme::border())
+        .cursor_pointer()
+        .text_size(px(17.0))
+        .text_color(if checked {
+            theme::white()
+        } else {
+            theme::text_color()
+        })
+        .child(if checked { "✓" } else { "" })
+        .on_click(on_click)
+}
+
+fn count_parts(count: usize) -> String {
+    match locale::lang() {
+        crate::ui::locale::Lang::En => {
+            format!("{count} {}", if count == 1 { "part" } else { "parts" })
+        }
+        crate::ui::locale::Lang::Zh => format!("{count} 个元件"),
+    }
+}
+
+fn count_libraries(count: usize) -> String {
+    match locale::lang() {
+        crate::ui::locale::Lang::En => format!(
+            "{count} {}",
+            if count == 1 { "library" } else { "libraries" }
+        ),
+        crate::ui::locale::Lang::Zh => format!("{count} 个库"),
+    }
+}
+
+fn compact_label(label: impl Into<SharedString>) -> Div {
+    div()
+        .w(px(132.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .text_size(px(BODY))
+        .text_color(theme::muted())
+        .child(label.into())
+}
+
+fn part_matches(part: &LibraryPart, query: &str) -> bool {
+    part.id.to_lowercase().contains(query)
+        || part.name.to_lowercase().contains(query)
+        || part.description.to_lowercase().contains(query)
+}
+
+fn entry_matches(entry: &LibraryEntry, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    entry.name.to_lowercase().contains(query)
+        || entry
+            .directory
+            .to_string_lossy()
+            .to_lowercase()
+            .contains(query)
+        || entry.parts.iter().any(|part| part_matches(part, query))
+}
+
+fn chosen_ids(entry: &LibraryEntry, checked: &BTreeSet<String>) -> Vec<String> {
+    if checked.is_empty() {
+        entry.part_ids()
+    } else {
+        let mut ids: Vec<String> = checked.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+}
+
+impl SeexUi {
+    pub(crate) fn libraries_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !self.library_catalog_loaded {
+            self.refresh_library_catalog();
+        }
+
+        let toolbar = self.library_toolbar(window, cx);
+        let list = self.library_list_panel(cx);
+        let detail = if self.library_merge_open {
+            self.library_merge_panel(window, cx)
+        } else {
+            self.library_detail_panel(cx)
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(10.0))
+            .child(toolbar)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .w(px(LIST_PANEL_WIDTH))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .min_h(px(0.0))
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .min_h(px(0.0))
+                            .child(detail),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn library_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.input(InputSlot::LibrarySearch, window, cx);
+        let filter = self.library_target_filter.clone();
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.0))
+                    .child(components::form_input(&search)),
+            );
+        for (id, en, zh, value) in [
+            ("lib-filter-all", "All", "全部", "all"),
+            ("lib-filter-altium", "Altium", "Altium", "altium"),
+            ("lib-filter-kicad", "KiCad", "KiCad", "kicad"),
+            ("lib-filter-cadence", "Cadence", "Cadence", "cadence"),
+        ] {
+            let value = value.to_string();
+            row = row.child(components::selectable(
+                id,
+                locale::t(en, zh),
+                filter == value,
+                cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                    this.library_target_filter = value.clone();
+                    this.library_catalog_loaded = true;
+                    cx.notify();
+                }),
+            ));
+        }
+        row = row
+            .child(components::hint(
+                components::button(
+                    "library-add-folder",
+                    locale::t("＋ Add folder…", "＋ 添加文件夹…"),
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.start_file_dialog(FileDialogKind::LibraryFolder, cx);
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Scan a folder for exported libraries",
+                    "扫描某个文件夹里的导出库",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ))
+            .child(components::hint(
+                components::button(
+                    "library-refresh",
+                    locale::t("Refresh", "刷新"),
+                    true,
+                    cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                        this.library_catalog_loaded = false;
+                        cx.notify();
+                    }),
+                ),
+                locale::t("Rescan the library folders", "重新扫描库文件夹"),
+                HintArea::StatusBar,
+                cx,
+            ));
+        row.into_any_element()
+    }
+
+    fn library_list_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.library_query.trim().to_lowercase();
+        let filter = self.library_target_filter.clone();
+        let entries: Vec<LibraryEntry> = self
+            .library_catalog
+            .iter()
+            .filter(|entry| {
+                (filter == "all" || entry.target == filter) && entry_matches(entry, &query)
+            })
+            .cloned()
+            .collect();
+        let total = self.library_catalog.len();
+        let checked_count = self.library_checked.len();
+
+        let mut list = div()
+            .id("library-list")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(6.0))
+            .overflow_y_scroll();
+
+        if entries.is_empty() {
+            let message = if self.library_catalog.is_empty() {
+                locale::t(
+                    "No libraries yet — export one on the Export page, or add a folder above.",
+                    "还没有本地库 —— 先去导出页导出一个，或在上方添加文件夹。",
+                )
+            } else {
+                locale::t("No library matches this search.", "没有匹配的库。")
+            };
+            list = list.child(components::empty_state(message));
+        }
+
+        for entry in &entries {
+            let selected = self.library_selected.as_deref() == Some(&entry.key);
+            let checked = self.library_checked.contains(&entry.key);
+            let key_for_check = entry.key.clone();
+            let key_for_select = entry.key.clone();
+            let path_text =
+                crate::monitor::normalize_path_string(&entry.directory.to_string_lossy());
+            let summary = format!(
+                "{} · {}",
+                target_label(&entry.target),
+                count_parts(entry.parts.len())
+            );
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(8.0))
+                .child(checkbox(
+                    format!("lib-check-{}", entry.key),
+                    checked,
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if this.library_checked.contains(&key_for_check) {
+                            this.library_checked.remove(&key_for_check);
+                        } else {
+                            this.library_checked.insert(key_for_check.clone());
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    div()
+                        .id(format!("lib-row-{}", entry.key))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(if selected {
+                            theme::widget_hover_bg()
+                        } else {
+                            theme::row_bg()
+                        })
+                        .border(px(theme::BORDER_SM))
+                        .border_color(theme::border())
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            this.library_selected = Some(key_for_select.clone());
+                            this.library_part_checked.clear();
+                            this.library_merge_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .gap(px(1.0))
+                                .child(
+                                    div()
+                                        .text_size(px(BODY))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme::text_color())
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(entry.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(SMALL))
+                                        .text_color(theme::muted())
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(summary),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(theme::muted())
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(path_text),
+                                ),
+                        )
+                        .child(div().flex_shrink_0().child(components::chip(
+                            target_label(&entry.target),
+                            target_color(&entry.target),
+                        ))),
+                );
+            if !entry.failed_ids.is_empty() {
+                row = row.child(components::chip(
+                    format!("{}!", entry.failed_ids.len()),
+                    theme::danger(),
+                ));
+            }
+            list = list.child(row);
+        }
+
+        let entries_count = entries.len();
+        components::section_fill(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .h_full()
+                .min_h(px(0.0))
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(components::panel_title(locale::t(
+                            "Local libraries",
+                            "本地库",
+                        )))
+                        .child(components::count_chip(entries_count, theme::primary()))
+                        .child(div().flex_1())
+                        .child(div().text_size(px(SMALL)).text_color(theme::muted()).child(
+                            match locale::lang() {
+                                crate::ui::locale::Lang::En => {
+                                    format!("{total} known")
+                                }
+                                crate::ui::locale::Lang::Zh => format!("共 {total} 个"),
+                            },
+                        )),
+                )
+                .child(list)
+                .child(components::hint(
+                    components::button(
+                        "library-merge-open",
+                        match locale::lang() {
+                            crate::ui::locale::Lang::En => {
+                                format!("Merge selected ({checked_count})…")
+                            }
+                            crate::ui::locale::Lang::Zh => {
+                                format!("合并所选 ({checked_count})…")
+                            }
+                        },
+                        checked_count >= 2,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            let first = this
+                                .library_checked
+                                .iter()
+                                .filter_map(|key| {
+                                    this.library_catalog.iter().find(|entry| &entry.key == key)
+                                })
+                                .next()
+                                .cloned();
+                            if let Some(first) = first {
+                                this.library_merge_name = format!("{}_merged", first.name.trim());
+                                this.library_merge_folder = crate::monitor::normalize_path_string(
+                                    &first.directory.to_string_lossy(),
+                                );
+                                this.refresh_input(InputSlot::LibraryMergeName);
+                                this.refresh_input(InputSlot::LibraryMergeFolder);
+                                this.library_merge_open = true;
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                    if checked_count >= 2 {
+                        locale::t(
+                            "Combine the ticked libraries into a new library (sources kept)",
+                            "把勾选的库合并成一个新库（源库保留）",
+                        )
+                    } else {
+                        locale::t(
+                            "Tick at least two libraries to merge them",
+                            "勾选至少两个库才能合并",
+                        )
+                    },
+                    HintArea::StatusBar,
+                    cx,
+                )),
+        )
+        .into_any_element()
+    }
+
+    fn library_detail_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let entry = self
+            .library_selected
+            .as_ref()
+            .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key))
+            .cloned();
+        let Some(entry) = entry else {
+            return components::section_fill(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .h_full()
+                    .min_h(px(0.0))
+                    .gap(px(8.0))
+                    .child(components::panel_title(locale::t(
+                        "Local libraries",
+                        "本地库",
+                    )))
+                    .child(components::empty_state(locale::t(
+                        "Select a library on the left to see its components.",
+                        "在左侧选择一个库，查看里面的元件。",
+                    ))),
+            )
+            .into_any_element();
+        };
+
+        let query = self.library_query.trim().to_lowercase();
+        let all_parts = &entry.parts;
+        let has_match =
+            !query.is_empty() && all_parts.iter().any(|part| part_matches(part, &query));
+        let visible_parts: Vec<(usize, &LibraryPart)> = all_parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| !has_match || part_matches(part, &query))
+            .collect();
+        let selected_parts = self.library_part_checked.len();
+        let checked = self.library_part_checked.clone();
+        let path_text = crate::monitor::normalize_path_string(&entry.directory.to_string_lossy());
+
+        // ---- header ----
+        let mut header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_wrap()
+            .w_full()
+            .gap(px(8.0))
+            .child(components::panel_title(entry.name.clone()))
+            .child(components::chip(
+                target_label(&entry.target),
+                target_color(&entry.target),
+            ))
+            .child(components::count_chip(entry.parts.len(), theme::primary()));
+        if !entry.failed_ids.is_empty() {
+            header = header.child(components::chip(
+                match locale::lang() {
+                    crate::ui::locale::Lang::En => {
+                        format!("{} failed", entry.failed_ids.len())
+                    }
+                    crate::ui::locale::Lang::Zh => {
+                        format!("{} 失败", entry.failed_ids.len())
+                    }
+                },
+                theme::danger(),
+            ));
+        }
+        if !entry.exported_at.is_empty() {
+            header = header.child(
+                div()
+                    .text_size(px(SMALL))
+                    .text_color(theme::muted())
+                    .child(entry.exported_at.clone()),
+            );
+        }
+        header = header
+            .child(div().flex_1())
+            .child({
+                let path = path_text.clone();
+                components::hint(
+                    components::small_button(
+                        "library-copy-path",
+                        locale::t("Copy path", "复制路径"),
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            copy_to_clipboard(&path);
+                            this.show_toast_success(locale::t("Path copied", "已复制路径"));
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t("Copy the library folder path", "复制库文件夹路径"),
+                    HintArea::StatusBar,
+                    cx,
+                )
+            })
+            .child({
+                let path = path_text.clone();
+                components::hint(
+                    components::button(
+                        "library-open-folder",
+                        locale::t("Open folder", "打开文件夹"),
+                        true,
+                        cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            if let Err(error) = crate::ui::pages::export::open_folder(&path) {
+                                this.show_toast_error(format!(
+                                    "{}{error}",
+                                    locale::t("Folder not found: ", "目录不存在：")
+                                ));
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                    locale::t(
+                        "Open the library folder in the file manager",
+                        "在文件管理器中打开库文件夹",
+                    ),
+                    HintArea::StatusBar,
+                    cx,
+                )
+            });
+        if entry.target == "kicad" {
+            let name = entry.name.clone();
+            let dir = entry.directory.clone();
+            header = header.child(components::hint(
+                components::button(
+                    "library-register-kicad",
+                    locale::t("Register in KiCad", "注册到 KiCad"),
+                    true,
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        match crate::kicad::register::register_library(&name, &dir) {
+                            Some(note) => {
+                                if note.to_ascii_lowercase().contains("not registered") {
+                                    this.show_toast_error(note);
+                                } else {
+                                    this.show_toast_success(note);
+                                }
+                            }
+                            None => this.show_toast_info(locale::t(
+                                "No KiCad configuration found.",
+                                "未找到 KiCad 配置。",
+                            )),
+                        }
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Write this library into KiCad's variable and library tables (or repair the entry)",
+                    "把这个库写入 KiCad 的变量与库表（或修复已有条目）",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+
+        // ---- action row ----
+        let ids_all = entry.part_ids();
+        let chosen = chosen_ids(&entry, &checked);
+        let chosen_count = chosen.len();
+        let mut actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_wrap()
+            .w_full()
+            .gap(px(8.0));
+
+        {
+            let target = entry.target.clone();
+            let dir_text = path_text.clone();
+            let name = entry.name.clone();
+            actions = actions.child(components::hint(
+                components::primary_button(
+                    "library-update",
+                    locale::t("Update this library…", "更新此库 / 添加元件…"),
+                    true,
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if let Ok(mut state) = this.state.lock() {
+                            state.set_export_target(target.clone());
+                            state.set_export_output_path(dir_text.clone());
+                            state.export_library_name = name.clone();
+                        }
+                        this.refresh_input(InputSlot::ExportPath);
+                        this.refresh_input(InputSlot::LibraryName);
+                        this.page = Page::Export;
+                        this.show_toast_info(locale::t(
+                            "Export settings point to this library — new parts will be merged into it.",
+                            "导出设置已指向该库，新元件会合并或追加进去。",
+                        ));
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Go to Export with this library's target, folder and name filled in",
+                    "前往导出页，并填好这个库的目标、目录与名称",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+        {
+            let joined = chosen.join("\n");
+            actions = actions.child(components::hint(
+                components::button(
+                    "library-copy-ids",
+                    match locale::lang() {
+                        crate::ui::locale::Lang::En => {
+                            format!("Copy IDs ({chosen_count})")
+                        }
+                        crate::ui::locale::Lang::Zh => {
+                            format!("复制编号 ({chosen_count})")
+                        }
+                    },
+                    !chosen.is_empty(),
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if joined.trim().is_empty() {
+                            this.show_toast_info(locale::t("No IDs to copy", "没有可复制的编号"));
+                        } else {
+                            copy_to_clipboard(&joined);
+                            let count = chosen_count;
+                            this.show_toast_success(match locale::lang() {
+                                crate::ui::locale::Lang::En => format!("Copied {count} IDs"),
+                                crate::ui::locale::Lang::Zh => format!("已复制 {count} 个编号"),
+                            });
+                        }
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Copies the ticked parts (or all parts when none is ticked)",
+                    "复制勾选的编号（未勾选时复制全部）",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+        {
+            let joined = chosen.join("\n");
+            let count = chosen.len();
+            actions = actions.child(components::hint(
+                components::button(
+                    "library-send-collect",
+                    locale::t("Send to Collect", "发送到收集"),
+                    !chosen.is_empty(),
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if joined.trim().is_empty() {
+                            return;
+                        }
+                        if let Ok(mut state) = this.state.lock() {
+                            state.import_text(joined.clone());
+                        }
+                        this.page = Page::Monitor;
+                        this.show_toast_success(match locale::lang() {
+                            crate::ui::locale::Lang::En => {
+                                format!("Sent {count} IDs to Collect")
+                            }
+                            crate::ui::locale::Lang::Zh => {
+                                format!("已把 {count} 个编号发送到收集列表")
+                            }
+                        });
+                        cx.notify();
+                    }),
+                ),
+                locale::t(
+                    "Put the ticked parts (or all) into the Collect list",
+                    "把勾选的（或全部）编号发到收集列表",
+                ),
+                HintArea::StatusBar,
+                cx,
+            ));
+        }
+        actions = actions.child(components::hint(
+            components::button(
+                "library-export-csv",
+                locale::t("Export list CSV…", "导出清单 CSV…"),
+                !entry.parts.is_empty(),
+                cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                    this.start_file_dialog(FileDialogKind::SaveLibraryCsv, cx);
+                    cx.notify();
+                }),
+            ),
+            locale::t(
+                "Save this library's parts as a CSV file",
+                "把这个库的元件清单保存为 CSV 文件",
+            ),
+            HintArea::StatusBar,
+            cx,
+        ));
+
+        // ---- parts table ----
+        let visible_ids: Vec<String> = visible_parts
+            .iter()
+            .map(|(_, part)| part.id.to_ascii_uppercase())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let visible_all_selected =
+            !visible_ids.is_empty() && visible_ids.iter().all(|id| checked.contains(id));
+        let select_all_ids = visible_ids.clone();
+        let mut table_header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .gap(px(8.0))
+            .px(px(4.0))
+            .child(checkbox(
+                "library-part-check-all",
+                visible_all_selected,
+                cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                    let all = select_all_ids
+                        .iter()
+                        .all(|id| this.library_part_checked.contains(id));
+                    for id in &select_all_ids {
+                        if all {
+                            this.library_part_checked.remove(id);
+                        } else {
+                            this.library_part_checked.insert(id.clone());
+                        }
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(
+                div()
+                    .w(px(104.0))
+                    .flex_shrink_0()
+                    .text_size(px(SMALL))
+                    .text_color(theme::muted())
+                    .child(locale::t("ID", "编号")),
+            )
+            .child(
+                div()
+                    .w(px(190.0))
+                    .flex_shrink_0()
+                    .text_size(px(SMALL))
+                    .text_color(theme::muted())
+                    .child(locale::t("Name", "名称")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(SMALL))
+                    .text_color(theme::muted())
+                    .child(locale::t("Description", "描述")),
+            );
+        if selected_parts > 0 {
+            table_header = table_header.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(SMALL))
+                    .text_color(theme::primary())
+                    .child(match locale::lang() {
+                        crate::ui::locale::Lang::En => format!("{selected_parts} ticked"),
+                        crate::ui::locale::Lang::Zh => format!("已勾选 {selected_parts}"),
+                    }),
+            );
+        }
+
+        let mut rows = div()
+            .id("library-parts")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll();
+        if visible_parts.is_empty() {
+            rows = rows.child(components::empty_state(locale::t(
+                "No components in this library yet.",
+                "这个库里还没有元件。",
+            )));
+        }
+        for (index, part) in &visible_parts {
+            let id_key = part.id.to_ascii_uppercase();
+            let part_checked = !id_key.is_empty() && checked.contains(&id_key);
+            let toggle_key = id_key.clone();
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .w_full()
+                .gap(px(8.0))
+                .px(px(4.0))
+                .py(px(4.0))
+                .rounded(px(theme::RADIUS_SM))
+                .border_b(px(1.0))
+                .border_color(theme::subtle_border())
+                .child(checkbox(
+                    format!("library-part-{index}"),
+                    part_checked,
+                    cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                        if this.library_part_checked.contains(&toggle_key) {
+                            this.library_part_checked.remove(&toggle_key);
+                        } else {
+                            this.library_part_checked.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    div()
+                        .w(px(104.0))
+                        .flex_shrink_0()
+                        .text_size(px(BODY))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::primary())
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(if part.id.is_empty() {
+                            "—".to_string()
+                        } else {
+                            part.id.clone()
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(190.0))
+                        .flex_shrink_0()
+                        .text_size(px(BODY))
+                        .text_color(theme::text_color())
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(part.name.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(BODY))
+                        .text_color(theme::muted())
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(part.description.clone()),
+                );
+            if part.failed {
+                row = row.child(components::chip(
+                    locale::t("failed", "失败"),
+                    theme::danger(),
+                ));
+            }
+            rows = rows.child(row);
+        }
+
+        let path_hint = if entry.has_manifest {
+            locale::t("exported by seex", "seex 导出")
+        } else {
+            locale::t("found on disk", "本地发现")
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(8.0))
+            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(SMALL))
+                            .text_color(theme::muted())
+                            .child(format!(
+                                "{path_text}  ·  {}",
+                                locale::t(path_hint, path_hint)
+                            )),
+                    ),
+            )
+            .child(actions)
+            .child(div().w_full().h(px(1.0)).bg(theme::subtle_border()))
+            .child(table_header)
+            .child(rows);
+
+        components::section_fill(body).into_any_element()
+    }
+
+    fn library_merge_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let sources: Vec<LibraryEntry> = self
+            .library_checked
+            .iter()
+            .filter_map(|key| self.library_catalog.iter().find(|entry| &entry.key == key))
+            .cloned()
+            .collect();
+        let same_target = sources.len() >= 2
+            && sources
+                .windows(2)
+                .all(|pair| pair[0].target == pair[1].target);
+        let target = sources
+            .first()
+            .map(|entry| entry.target.clone())
+            .unwrap_or_default();
+        let mut id_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for source in &sources {
+            for id in source.part_ids() {
+                *id_counts.entry(id).or_default() += 1;
+            }
+        }
+        let duplicates = id_counts.values().filter(|count| **count > 1).count();
+        let task = self
+            .library_task
+            .lock()
+            .map(|task| task.clone())
+            .unwrap_or_default();
+        let name_input = self.input(InputSlot::LibraryMergeName, window, cx);
+        let folder_input = self.input(InputSlot::LibraryMergeFolder, window, cx);
+        let name_ok = crate::library_catalog::valid_library_name(&self.library_merge_name);
+        let folder_ok = !self.library_merge_folder.trim().is_empty();
+
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .h_full()
+            .min_h(px(0.0))
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(components::panel_title(locale::t(
+                        "Merge libraries",
+                        "合并库",
+                    )))
+                    .child(components::chip(
+                        target_label(&target),
+                        target_color(&target),
+                    ))
+                    .child(div().flex_1())
+                    .child(components::button(
+                        "library-merge-cancel",
+                        locale::t("Cancel", "取消"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.library_merge_open = false;
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        // source list
+        let mut source_list = div().flex().flex_col().w_full().gap(px(4.0));
+        for source in &sources {
+            source_list = source_list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(8.0))
+                    .child(components::chip(
+                        target_label(&source.target),
+                        target_color(&source.target),
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(BODY))
+                            .font_weight(FontWeight::BOLD)
+                            .child(source.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(SMALL))
+                            .text_color(theme::muted())
+                            .child(crate::monitor::normalize_path_string(
+                                &source.directory.to_string_lossy(),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(SMALL))
+                            .text_color(theme::muted())
+                            .child(count_parts(source.parts.len())),
+                    ),
+            );
+        }
+        body = body.child(components::section(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(6.0))
+                .child(components::section_header_inline(
+                    locale::t("Sources", "来源库"),
+                    div()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child(count_libraries(sources.len())),
+                ))
+                .child(source_list),
+        ));
+
+        if !same_target {
+            body = body.child(
+                div()
+                    .text_size(px(BODY))
+                    .text_color(theme::danger())
+                    .child(locale::t(
+                        "Only libraries of the same EDA target can be merged directly (Altium or KiCad).",
+                        "只能合并相同 EDA 目标的库（Altium 或 KiCad）；Cadence 暂不支持离线合并。",
+                    )),
+            );
+        } else {
+            body = body.child(div().text_size(px(BODY)).text_color(theme::muted()).child(
+                match locale::lang() {
+                    crate::ui::locale::Lang::En => format!(
+                        "{} duplicate part IDs will be kept once; sources stay untouched.",
+                        duplicates
+                    ),
+                    crate::ui::locale::Lang::Zh => {
+                        format!(
+                            "{} 个重复编号合并后只保留一份，源库不会被修改。",
+                            duplicates
+                        )
+                    }
+                },
+            ));
+        }
+
+        body = body
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(10.0))
+                    .child(compact_label(locale::t("New name:", "新库名称:")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(components::form_input(&name_input)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .w_full()
+                    .gap(px(10.0))
+                    .child(compact_label(locale::t("Output folder:", "输出文件夹:")))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(components::form_input(&folder_input)),
+                    )
+                    .child(components::button(
+                        "library-merge-browse",
+                        locale::t("Browse", "浏览"),
+                        true,
+                        cx.listener(|this, _event: &ClickEvent, _window, cx| {
+                            this.start_file_dialog(FileDialogKind::LibraryMergeFolder, cx);
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        if task.running {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .child(components::progress_bar(
+                        0.3,
+                        locale::t("Merging…", "正在合并…"),
+                    )),
+            );
+        }
+
+        body = body.child(
+            div()
+                .w_full()
+                .text_size(px(SMALL))
+                .text_color(theme::muted())
+                .child(locale::t(
+                    "The merged library is written next to the output folder name; nothing existing is overwritten.",
+                    "合并结果会按新库名称写到输出文件夹里；不会覆盖已有文件。",
+                )),
+        );
+
+        let enabled = same_target && name_ok && folder_ok && !task.running;
+        let entries_for_task = sources.clone();
+        let name_for_task = self.library_merge_name.trim().to_string();
+        let folder_for_task = self.library_merge_folder.trim().to_string();
+        let task_state = Arc::clone(&self.library_task);
+        let merged_ids: BTreeSet<String> =
+            sources.iter().flat_map(|entry| entry.part_ids()).collect();
+        let merged_count = merged_ids.len();
+        body = body.child(div().flex().flex_row().w_full().child(components::hint(
+            components::primary_button(
+                "library-merge-run",
+                locale::t("Merge into new library", "合并并生成新库"),
+                enabled,
+                cx.listener(move |_this, _event: &ClickEvent, _window, cx| {
+                    let name = name_for_task.clone();
+                    let folder = folder_for_task.trim().trim_matches('"').to_string();
+                    let entries = entries_for_task.clone();
+                    let out_dir = PathBuf::from(&folder);
+                    let task = Arc::clone(&task_state);
+                    let merged_name = name.clone();
+                    if let Ok(mut state) = task.lock() {
+                        if state.running {
+                            return;
+                        }
+                        state.running = true;
+                    }
+                    let out_text = crate::monitor::normalize_path_string(&folder);
+                    std::thread::spawn(move || {
+                        let result =
+                            crate::library_catalog::merge_libraries(&entries, &name, &out_dir);
+                        if let Ok(mut state) = task.lock() {
+                            state.running = false;
+                            state.version += 1;
+                            match result {
+                                Ok(_) => {
+                                    state.success = true;
+                                    state.message = format!(
+                                        "{}: {} — {}",
+                                        locale::t("Merged into new library", "已合并为新库"),
+                                        merged_name,
+                                        match locale::lang() {
+                                            crate::ui::locale::Lang::En => {
+                                                format!("{merged_count} parts")
+                                            }
+                                            crate::ui::locale::Lang::Zh => {
+                                                format!("{merged_count} 个元件")
+                                            }
+                                        }
+                                    );
+                                    state.out_dir = out_text;
+                                }
+                                Err(error) => {
+                                    state.success = false;
+                                    state.message = error.to_string();
+                                }
+                            }
+                        }
+                    });
+                    cx.notify();
+                }),
+            ),
+            if same_target {
+                locale::t(
+                    "Create the merged library (source libraries are kept)",
+                    "生成合并后的新库（源库保留）",
+                )
+            } else {
+                locale::t(
+                    "Pick libraries with the same EDA target first",
+                    "请选择同一个 EDA 目标的库",
+                )
+            },
+            HintArea::StatusBar,
+            cx,
+        )));
+
+        components::section_fill(body).into_any_element()
+    }
+}

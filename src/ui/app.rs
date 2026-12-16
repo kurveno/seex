@@ -38,6 +38,7 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 pub enum Page {
     Monitor,
     Export,
+    Libraries,
     Settings,
 }
 
@@ -61,6 +62,11 @@ pub enum InputSlot {
     CadencePadstacks,
     /// STEP model folder.
     CadenceModels,
+    /// Library manager: global search across local libraries.
+    LibrarySearch,
+    /// Library merge dialog: new library name and output folder.
+    LibraryMergeName,
+    LibraryMergeFolder,
 }
 
 pub enum ManualImportStatus {
@@ -147,12 +153,21 @@ pub enum FileDialogKind {
     PickOlb,
     /// The Cadence installation to bind.
     PickCadenceRoot,
+    /// A folder to add to the library manager's scan list.
+    LibraryFolder,
+    /// Output folder for merging local libraries.
+    LibraryMergeFolder,
+    /// Save a library part list as CSV.
+    SaveLibraryCsv,
 }
 
 impl FileDialogKind {
     /// Whether the dialog picks a folder rather than a file.
     pub fn wants_folder(self) -> bool {
-        !matches!(self, FileDialogKind::SaveCsv | FileDialogKind::PickOlb)
+        !matches!(
+            self,
+            FileDialogKind::SaveCsv | FileDialogKind::PickOlb | FileDialogKind::SaveLibraryCsv
+        )
     }
 }
 
@@ -249,6 +264,21 @@ pub struct SeexUi {
     pub pin_on_top: bool,
     /// Collect page: the clipboard history drawer is shown.
     pub show_history: bool,
+    /// Library manager state: folders to scan (persisted), the scanned catalog
+    /// and the current view/selection.
+    pub library_roots: Vec<String>,
+    pub library_catalog: Vec<crate::library_catalog::LibraryEntry>,
+    pub library_catalog_loaded: bool,
+    pub library_selected: Option<String>,
+    pub library_checked: std::collections::BTreeSet<String>,
+    pub library_part_checked: std::collections::BTreeSet<String>,
+    pub library_query: String,
+    pub library_target_filter: String,
+    pub library_merge_open: bool,
+    pub library_merge_name: String,
+    pub library_merge_folder: String,
+    pub library_task: Arc<Mutex<crate::library_catalog::MergeTask>>,
+    pub library_task_seen: u64,
     /// Set while the comic title bar has the pointer pressed, so the first
     /// motion turns into a window drag.
     title_drag: bool,
@@ -610,6 +640,19 @@ impl SeexUi {
             page: Page::Monitor,
             pin_on_top: false,
             show_history: false,
+            library_roots: config.library_roots.clone(),
+            library_catalog: Vec::new(),
+            library_catalog_loaded: false,
+            library_selected: None,
+            library_checked: Default::default(),
+            library_part_checked: Default::default(),
+            library_query: String::new(),
+            library_target_filter: "all".to_string(),
+            library_merge_open: false,
+            library_merge_name: String::new(),
+            library_merge_folder: String::new(),
+            library_task: Arc::new(Mutex::new(crate::library_catalog::MergeTask::default())),
+            library_task_seen: 0,
             title_drag: false,
             window_region: None,
             show_matched: true,
@@ -869,6 +912,18 @@ impl SeexUi {
                 locale::t("e.g. D:\\Libs\\3D_Models", "例如 D:\\Libs\\3D_Models"),
                 field(|state| state.export_cadence_model_dir.clone()),
             ),
+            InputSlot::LibrarySearch => (
+                locale::t("Search ID / name / library…", "搜索编号 / 名称 / 库名…"),
+                self.library_query.clone(),
+            ),
+            InputSlot::LibraryMergeName => (
+                locale::t("New library name", "新库名称"),
+                self.library_merge_name.clone(),
+            ),
+            InputSlot::LibraryMergeFolder => (
+                locale::t("Output folder", "输出文件夹"),
+                self.library_merge_folder.clone(),
+            ),
         }
     }
 
@@ -876,6 +931,21 @@ impl SeexUi {
     fn input_changed(&mut self, slot: InputSlot, cx: &mut Context<Self>) {
         let value = self.input_value(slot, cx);
         match slot {
+            InputSlot::LibrarySearch => {
+                self.library_query = value;
+                cx.notify();
+                return;
+            }
+            InputSlot::LibraryMergeName => {
+                self.library_merge_name = value;
+                cx.notify();
+                return;
+            }
+            InputSlot::LibraryMergeFolder => {
+                self.library_merge_folder = value;
+                cx.notify();
+                return;
+            }
             InputSlot::MatchedPath => {
                 if let Ok(mut state) = self.state.lock() {
                     state.set_matched_save_path(crate::monitor::normalize_path_string(&value));
@@ -954,6 +1024,7 @@ impl SeexUi {
         self.process_config_save();
         self.sync_system_theme(cx);
         self.check_for_updates_when_due();
+        self.poll_library_task(cx);
         if let Some(show_until) = self.toast_state.show_until {
             if Instant::now() > show_until {
                 self.toast_state.message = None;
@@ -1107,7 +1178,10 @@ impl SeexUi {
                 }
                 FileDialogKind::PickFolder
                 | FileDialogKind::PickCadenceFolder(_)
-                | FileDialogKind::PickCadenceRoot => dialog.pick_folder(),
+                | FileDialogKind::PickCadenceRoot
+                | FileDialogKind::LibraryFolder
+                | FileDialogKind::LibraryMergeFolder => dialog.pick_folder(),
+                FileDialogKind::SaveLibraryCsv => dialog.add_filter("CSV", &["csv"]).save_file(),
                 FileDialogKind::PickOlb => {
                     if let Some(name) = name {
                         dialog = dialog.set_file_name(name);
@@ -1129,6 +1203,8 @@ impl SeexUi {
             FileDialogKind::PickCadenceFolder(field) => Some(field.input_slot()),
             FileDialogKind::PickOlb => Some(InputSlot::CadenceOlb),
             FileDialogKind::PickCadenceRoot => Some(InputSlot::CadenceRoot),
+            FileDialogKind::LibraryMergeFolder => Some(InputSlot::LibraryMergeFolder),
+            FileDialogKind::LibraryFolder | FileDialogKind::SaveLibraryCsv => None,
         }
     }
 
@@ -1143,6 +1219,16 @@ impl SeexUi {
             FileDialogKind::PickCadenceFolder(field) => field.value(&state),
             FileDialogKind::PickOlb => PathField::Symbols.value(&state),
             FileDialogKind::PickCadenceRoot => state.export_cadence_root.clone(),
+            FileDialogKind::LibraryFolder => String::new(),
+            FileDialogKind::LibraryMergeFolder => self.library_merge_folder.clone(),
+            FileDialogKind::SaveLibraryCsv => self
+                .library_selected
+                .as_ref()
+                .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key))
+                .map(|entry| {
+                    crate::monitor::normalize_path_string(&entry.directory.to_string_lossy())
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -1166,6 +1252,50 @@ impl SeexUi {
             self.file_dialog_start_time = None;
             if let Some(path) = result.path {
                 let path = crate::monitor::normalize_path_string(&path.to_string_lossy());
+                match result.kind {
+                    FileDialogKind::LibraryFolder => {
+                        self.remember_library_root(&path);
+                        self.library_catalog_loaded = false;
+                        applied = true;
+                        continue;
+                    }
+                    FileDialogKind::LibraryMergeFolder => {
+                        self.library_merge_folder = path;
+                        self.inputs.remove(&InputSlot::LibraryMergeFolder);
+                        applied = true;
+                        continue;
+                    }
+                    FileDialogKind::SaveLibraryCsv => {
+                        let target = if path.to_ascii_lowercase().ends_with(".csv") {
+                            path
+                        } else {
+                            format!("{path}.csv")
+                        };
+                        let entry = self.library_selected.as_ref().and_then(|key| {
+                            self.library_catalog.iter().find(|entry| &entry.key == key)
+                        });
+                        let Some(entry) = entry else {
+                            self.show_toast_error(locale::t(
+                                "Select a library first",
+                                "请先选择一个库",
+                            ));
+                            applied = true;
+                            continue;
+                        };
+                        match std::fs::write(&target, crate::library_catalog::parts_csv(entry)) {
+                            Ok(()) => {
+                                self.show_toast_success(format!(
+                                    "{}: {target}",
+                                    locale::t("List exported", "已导出清单")
+                                ));
+                            }
+                            Err(error) => self.show_toast_error(error.to_string()),
+                        }
+                        applied = true;
+                        continue;
+                    }
+                    _ => {}
+                }
                 let mut refreshed = Vec::new();
                 let mut bind_error = None;
                 if let Ok(mut state) = self.state.lock() {
@@ -1203,6 +1333,9 @@ impl SeexUi {
                                 Err(error) => bind_error = Some(Some(error.to_string())),
                             }
                         }
+                        FileDialogKind::LibraryFolder
+                        | FileDialogKind::LibraryMergeFolder
+                        | FileDialogKind::SaveLibraryCsv => {}
                     }
                 }
                 // Drop the cached box so the next frame seeds it from the value
@@ -1253,6 +1386,89 @@ impl SeexUi {
         }
     }
 
+    /// Remembers a folder for the library manager to scan (deduplicated).
+    pub fn remember_library_root(&mut self, path: &str) {
+        let normalized = crate::monitor::normalize_path_string(path.trim());
+        if normalized.is_empty() {
+            return;
+        }
+        if self
+            .library_roots
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&normalized))
+        {
+            return;
+        }
+        self.library_roots.push(normalized);
+        self.mark_config_dirty();
+    }
+
+    /// Rescans the remembered export folders and extra library roots.
+    pub fn refresh_library_catalog(&mut self) {
+        let mut roots = self.library_roots.clone();
+        if let Ok(state) = self.state.lock() {
+            for path in [
+                &state.export_output_path,
+                &state.export_altium_path,
+                &state.export_kicad_path,
+                &state.export_cadence_path,
+            ] {
+                if !path.trim().is_empty() {
+                    roots.push(path.clone());
+                }
+            }
+        }
+        self.library_catalog = crate::library_catalog::scan(&roots);
+        self.library_catalog_loaded = true;
+        if let Some(selected) = &self.library_selected {
+            if !self
+                .library_catalog
+                .iter()
+                .any(|entry| &entry.key == selected)
+            {
+                self.library_selected = None;
+            }
+        }
+        if self.library_selected.is_none() {
+            self.library_selected = self.library_catalog.first().map(|entry| entry.key.clone());
+        }
+        self.library_checked
+            .retain(|key| self.library_catalog.iter().any(|entry| &entry.key == key));
+        let selected = self.library_selected.clone();
+        let entry = selected
+            .as_ref()
+            .and_then(|key| self.library_catalog.iter().find(|entry| &entry.key == key));
+        if let Some(entry) = entry {
+            let ids: std::collections::BTreeSet<String> = entry.part_ids().into_iter().collect();
+            self.library_part_checked
+                .retain(|id| ids.contains(&id.to_ascii_uppercase()));
+        } else {
+            self.library_part_checked.clear();
+        }
+    }
+
+    /// Watches the background merge thread and reports its result once.
+    fn poll_library_task(&mut self, cx: &mut Context<Self>) {
+        let task = self.library_task.lock().ok().map(|task| task.clone());
+        let Some(task) = task else {
+            return;
+        };
+        if task.running || task.version == self.library_task_seen {
+            return;
+        }
+        self.library_task_seen = task.version;
+        if task.success {
+            self.remember_library_root(&task.out_dir);
+            self.library_catalog_loaded = false;
+            self.library_checked.clear();
+            self.library_merge_open = false;
+            self.show_toast_success(task.message);
+        } else {
+            self.show_toast_error(task.message);
+        }
+        cx.notify();
+    }
+
     pub fn save_config(&self) {
         if let Ok(state) = self.state.lock() {
             snapshot_config(
@@ -1264,6 +1480,7 @@ impl SeexUi {
                 self.schematic_fill_color,
                 self.font_latin_choice.clone(),
                 self.font_han_choice.clone(),
+                self.library_roots.clone(),
             )
             .save();
         }
@@ -1319,6 +1536,13 @@ impl SeexUi {
                 "e.g. D:\\Libs\\3D_Models",
                 "例如 D:\\Libs\\3D_Models",
             ),
+            (
+                InputSlot::LibrarySearch,
+                "Search ID / name / library…",
+                "搜索编号 / 名称 / 库名…",
+            ),
+            (InputSlot::LibraryMergeName, "New library name", "新库名称"),
+            (InputSlot::LibraryMergeFolder, "Output folder", "输出文件夹"),
         ] {
             if let Some(entity) = self.inputs.get(&slot).cloned() {
                 entity.update(cx, |state, cx| {
@@ -1510,6 +1734,7 @@ impl SeexUi {
                     .overflow_x_scroll()
                     .child(self.nav_item(Page::Monitor, locale::t("Collect", "收集"), cx))
                     .child(self.nav_item(Page::Export, locale::t("Export", "导出"), cx))
+                    .child(self.nav_item(Page::Libraries, locale::t("Libraries", "库管理"), cx))
                     .child(self.nav_item(Page::Settings, locale::t("Settings", "设置"), cx)),
             )
             .child(components::hint(
@@ -1557,6 +1782,9 @@ impl SeexUi {
             self.page == page,
             cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                 this.page = page;
+                if page == Page::Libraries {
+                    this.library_catalog_loaded = false;
+                }
                 cx.notify();
             }),
         )
@@ -1567,6 +1795,7 @@ impl SeexUi {
         let page = match self.page {
             Page::Monitor => self.monitor_page(window, cx),
             Page::Export => self.export_page(window, cx),
+            Page::Libraries => self.libraries_page(window, cx),
             Page::Settings => self.settings_page(window, cx),
         };
 
@@ -1896,6 +2125,7 @@ pub fn snapshot_config(
     schematic_fill_color: Option<[u8; 3]>,
     latin_font: Option<String>,
     han_font: Option<String>,
+    library_roots: Vec<String>,
 ) -> AppConfig {
     AppConfig {
         export: ExportConfig {
@@ -1938,6 +2168,7 @@ pub fn snapshot_config(
         theme,
         latin_font,
         han_font,
+        library_roots,
     }
 }
 
