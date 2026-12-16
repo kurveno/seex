@@ -1,6 +1,6 @@
 [package]
 name = "seex"
-version = "7.0.0"
+version = "7.0.1"
 edition = "2024"
 description = "A clipboard event tracker and EDA library exporter."
 license-file = "LICENSE"
@@ -34,7 +34,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time"] }
 gpui = { version = "0.3.0", features = ["font-kit", "wayland"] }
 gpui-base = "1.0.0"
-gpui-platform = { package = "gpui_platform", version = "0.3.0" }
+gpui-platform = { package = "gpui_platform", version = "0.3.0", features = ["font-kit"] }
 gpui-component = "1.0.0"
 raw-window-handle = "0.6.2"
 
