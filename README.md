@@ -168,6 +168,8 @@
 
 本项目采用自定义的 **seex Non-Commercial Share-Alike License 1.0**：允许学习、修改与再分发，但**禁止任何形式的商业使用**，且修改后的作品需以相同许可共享。完整条款请参阅 [LICENSE](LICENSE)。
 
+`seex` 使用了多个开源 Rust crate 作为依赖（完整列表见 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock)）。这些第三方 crate 各自遵循其原项目的许可证，`seex` 的许可证仅适用于本项目自身的代码。
+
 > [!NOTE]
 > 项目源码虽已完全公开，但请务必遵循 [LICENSE](LICENSE) 进行使用。
 

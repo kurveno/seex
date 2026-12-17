@@ -168,6 +168,8 @@ The entries are in no particular order; they follow the development timeline.
 
 This project uses the custom **seex Non-Commercial Share-Alike License 1.0**: studying, modifying and redistributing are allowed, **commercial use of any kind is not**, and modified works must be shared under the same license. The full terms are in [LICENSE](LICENSE).
 
+`seex` uses several open-source Rust crates as dependencies (the full list is in [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock)). Each third-party crate remains under the license of its own project; the `seex` license applies only to the code of this project itself.
+
 > [!NOTE]
 > Although the source code is fully public, please follow the [LICENSE](LICENSE) when using this project.
 
