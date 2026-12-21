@@ -81,6 +81,14 @@ jobs:
         shell: pwsh
         run: choco install innosetup -y --no-progress
 
+      - name: Verify Linux window backends
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo tree --locked --target '${{ matrix.target }}' -e features -i gpui_platform_linux > linux-features.txt
+          grep -F 'gpui_platform_linux feature "x11"' linux-features.txt
+          grep -F 'gpui_platform_linux feature "wayland"' linux-features.txt
+
       - name: Test
         # The host build, not `--target`: a cross-compiled binary cannot run here.
         run: cargo test --locked
