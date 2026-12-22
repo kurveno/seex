@@ -28,6 +28,9 @@ fn main() {
     let png_path = out_dir.join("seex.png");
     fs::write(&png_path, &png).expect("failed to write seex PNG logo");
 
+    #[cfg(target_os = "macos")]
+    write_macos_icns(&tree, &out_dir);
+
     #[cfg(windows)]
     {
         let images = [16u32, 32, 48, 256]
@@ -62,4 +65,42 @@ fn main() {
             .compile()
             .expect("failed to embed Windows application icon");
     }
+}
+
+/// Renders the SVG at every size a macOS app icon needs and lets `iconutil`
+/// pack them into the `.icns` the app bundle refers to.
+#[cfg(target_os = "macos")]
+fn write_macos_icns(tree: &resvg::usvg::Tree, out_dir: &std::path::Path) {
+    let iconset = out_dir.join("seex.iconset");
+    let _ = fs::remove_dir_all(&iconset);
+    fs::create_dir_all(&iconset).expect("failed to create the macOS iconset directory");
+    for (name, size) in [
+        ("icon_16x16.png", 16),
+        ("icon_16x16@2x.png", 32),
+        ("icon_32x32.png", 32),
+        ("icon_32x32@2x.png", 64),
+        ("icon_128x128.png", 128),
+        ("icon_128x128@2x.png", 256),
+        ("icon_256x256.png", 256),
+        ("icon_256x256@2x.png", 512),
+        ("icon_512x512.png", 512),
+        ("icon_512x512@2x.png", 1024),
+    ] {
+        fs::write(iconset.join(name), render_png(tree, size))
+            .expect("failed to write a macOS icon image");
+    }
+    let icns_path = out_dir.join("seex.icns");
+    let status = std::process::Command::new("iconutil")
+        .arg("-c")
+        .arg("icns")
+        .arg(&iconset)
+        .arg("-o")
+        .arg(&icns_path)
+        .status()
+        .expect("failed to run iconutil for the macOS app icon");
+    assert!(
+        status.success(),
+        "iconutil could not build the macOS app icon"
+    );
+    let _ = fs::remove_dir_all(&iconset);
 }

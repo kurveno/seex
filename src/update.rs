@@ -10,8 +10,10 @@
 //!
 //! * Windows: the running `.exe` is renamed to `seex.exe.old`, the new one is
 //!   put in its place and started; the old file is removed at the next start.
-//! * Linux / macOS: the `.tar.gz` is unpacked and its `seex` binary replaces the
-//!   running file (renaming over a running executable is allowed on Unix).
+//! * Linux: the `.tar.gz` is unpacked and its `seex` binary replaces the running
+//!   file (renaming over a running executable is allowed on Unix).
+//! * macOS: the `.dmg` is mounted, its `seex.app` binary replaces the running
+//!   one, and the bundle is re-signed ad hoc so Finder can launch it again.
 //!
 //! The network and the swap both report errors instead of panicking, so the UI
 //! can fall back to the release page when the folder is not writable (an
@@ -34,7 +36,7 @@ pub fn asset_name(tag: &str, os: &str, arch: &str) -> Option<String> {
         ("windows", "aarch64") => ("windows-aarch64", "exe"),
         ("linux", "x86_64") => ("linux-x86_64", "tar.gz"),
         ("linux", "aarch64") => ("linux-aarch64", "tar.gz"),
-        ("macos", "aarch64") => ("macos-aarch64", "tar.gz"),
+        ("macos", "aarch64") => ("macos-aarch64", "dmg"),
         _ => return None,
     };
     Some(format!("seex-{tag}-{platform}.{extension}"))
@@ -149,7 +151,14 @@ pub fn install_downloaded(downloaded: &Path, tag: &str) -> Result<(), String> {
         stage_windows(&current, downloaded)?;
         launch_and_exit(&current)
     }
-    #[cfg(unix)]
+    #[cfg(all(unix, target_os = "macos"))]
+    {
+        let binary = unpack_dmg(downloaded, tag)?;
+        stage_unix(&current, &binary)?;
+        resign_app_bundle(&current);
+        launch_and_exit(&current)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let binary = unpack_archive(downloaded, tag)?;
         stage_unix(&current, &binary)?;
@@ -193,10 +202,9 @@ fn stage_windows(current: &Path, downloaded: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Unpacks the Unix release archive into the download folder and returns its
+/// Unpacks the Linux release archive into the download folder and returns its
 /// `seex` binary.
-#[cfg(any(unix, test))]
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn unpack_archive(downloaded: &Path, tag: &str) -> Result<PathBuf, String> {
     let base = downloaded.parent().unwrap_or_else(|| Path::new("."));
     let extract = base.join(format!("extract-{tag}"));
@@ -215,6 +223,69 @@ fn unpack_archive(downloaded: &Path, tag: &str) -> Result<PathBuf, String> {
     }
     find_unpacked_binary(&extract)
         .ok_or_else(|| "the update archive has no seex binary".to_string())
+}
+
+/// Mounts the macOS update disk image, copies its `seex` binary next to the
+/// download, and detaches the image before returning.
+#[cfg(target_os = "macos")]
+fn unpack_dmg(downloaded: &Path, tag: &str) -> Result<PathBuf, String> {
+    let base = downloaded.parent().unwrap_or_else(|| Path::new("."));
+    let mount = base.join(format!("mount-{tag}"));
+    let _ = fs::remove_dir_all(&mount);
+    fs::create_dir_all(&mount)
+        .map_err(|error| format!("cannot prepare {}: {error}", mount.display()))?;
+    let attach = Command::new("hdiutil")
+        .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+        .arg(&mount)
+        .arg(downloaded)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| format!("cannot run hdiutil: {error}"))?;
+    if !attach.success() {
+        let _ = fs::remove_dir_all(&mount);
+        return Err("cannot mount the update disk image".to_string());
+    }
+    let binary = mount.join("seex.app/Contents/MacOS/seex");
+    let result = if binary.is_file() {
+        let copy = base.join(format!("seex-{tag}-update"));
+        fs::copy(&binary, &copy)
+            .map(|_| copy)
+            .map_err(|error| format!("cannot copy the new seex binary: {error}"))
+    } else {
+        Err("the update disk image has no seex app".to_string())
+    };
+    let _ = Command::new("hdiutil")
+        .arg("detach")
+        .arg(&mount)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = fs::remove_dir_all(&mount);
+    result
+}
+
+/// Re-signs the enclosing `.app` bundle ad hoc after its binary was swapped, so
+/// Finder does not reject the bundle's stale resource signature.
+#[cfg(target_os = "macos")]
+fn resign_app_bundle(current: &Path) {
+    let Some(bundle) = current
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+    else {
+        return;
+    };
+    let _ = Command::new("codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(bundle)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Replaces `current` with `binary` on Unix: copy next to it, mark executable,
@@ -248,7 +319,7 @@ fn stage_unix(current: &Path, binary: &Path) -> Result<(), String> {
 
 /// The `seex` binary inside the unpacked release archive
 /// (`seex-<tag>-<platform>/seex`).
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
 fn find_unpacked_binary(root: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(root).ok()?;
     for entry in entries.flatten() {
@@ -317,7 +388,7 @@ mod tests {
         );
         assert_eq!(
             asset_name("v6.0.0", "macos", "aarch64").as_deref(),
-            Some("seex-v6.0.0-macos-aarch64.tar.gz")
+            Some("seex-v6.0.0-macos-aarch64.dmg")
         );
         assert_eq!(asset_name("v6.0.0", "linux", "riscv64"), None);
         assert_eq!(asset_name("v6.0.0", "macos", "x86_64"), None);

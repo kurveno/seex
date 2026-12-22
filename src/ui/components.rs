@@ -688,7 +688,9 @@ pub fn color_setting(
                 .child(color_picker_panel(id, picker, color, none, cx)),
         )
         .child(
-            div().w(px(100.0)).child(
+            // 128px leaves room for a full `#RRGGBB` in the bold display font
+            // plus the input's horizontal padding; 100px clipped the last digit.
+            div().w(px(128.0)).child(
                 Input::new(input)
                     .text_size(px(20.0))
                     .font_weight(FontWeight::BOLD)

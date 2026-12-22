@@ -164,8 +164,8 @@ jobs:
           $assets | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           'EOF' | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Package Unix binary
-        if: runner.os != 'Windows'
+      - name: Package Linux binary
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -175,6 +175,15 @@ jobs:
           asset="$name.${{ matrix.archive }}"
           tar -czf "$asset" -C dist "$name"
           echo "ASSETS=$asset" >> "$GITHUB_ENV"
+
+      - name: Package macOS app and DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="seex-${RELEASE_TAG}-${{ matrix.asset_suffix }}"
+          scripts/package-macos.sh "$RELEASE_TAG" "${{ matrix.target }}"
+          echo "ASSETS=dist/$name.dmg" >> "$GITHUB_ENV"
 
       - name: Upload platform artifact
         uses: actions/upload-artifact@v7

@@ -434,7 +434,15 @@ pub fn run() {
     // removed now that the old process is gone.
     crate::update::cleanup_old_binary();
 
-    gpui_platform::application().run(|cx| {
+    let app = gpui_platform::application();
+    // Closing the window on macOS leaves the app running in the Dock; clicking
+    // its icon must bring the window back instead of doing nothing.
+    app.on_reopen(|cx| {
+        if cx.windows().is_empty() {
+            open_main_window(cx);
+        }
+    });
+    app.run(|cx| {
         gpui_component::init(cx);
 
         let dark = theme::detect_dark_mode();
@@ -466,58 +474,71 @@ pub fn run() {
             FontFallbacks::from_fonts(fonts::han_chain(AppConfig::load().han_font.as_deref())),
         ));
 
-        let bounds = Bounds::new(point(px(120.0), px(80.0)), size(px(1144.0), px(900.0)));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(1080.0), px(720.0))),
-            // The window draws its own comic title bar (the pink strip with
-            // the chunky window buttons); the native title bar is hidden.
-            titlebar: Some(TitlebarOptions {
-                title: Some(app_title().into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(9.0), px(9.0))),
-            }),
-            app_owns_titlebar_drag: true,
-            window_decorations: Some(WindowDecorations::Client),
-            // Transparent window so the rounded comic frame's corners and its
-            // hard offset shadow can fall on the desktop instead of a square
-            // window box.
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
+        open_main_window(cx);
+    });
+}
 
-        let opened = cx.open_window(options, |window, cx| {
-            window.set_window_title(&app_title());
-            crate::ui::windowing::install(window);
-            let view = cx.new(|cx| SeexUi::new(window, cx));
-            cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
-        });
-        // gpui opens the window asynchronously: round its corners once it exists.
-        cx.spawn(async move |cx| {
-            let _ = &cx;
-            match opened.await {
-                Ok(_) => {
-                    if !theme::is_comic() {
-                        round_window_corners();
-                    }
-                }
-                Err(error) => eprintln!("seex: could not open its window: {error}"),
-            }
-        })
-        .detach();
+/// Opens the single main window. Called once at start-up and again when macOS
+/// asks the already-running app to reopen after the user closed its window.
+fn open_main_window(cx: &mut App) {
+    let bounds = Bounds::new(point(px(120.0), px(80.0)), size(px(1144.0), px(900.0)));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(1080.0), px(720.0))),
+        // The window draws its own comic title bar (the pink strip with
+        // the chunky window buttons); the native title bar is hidden.
+        titlebar: Some(TitlebarOptions {
+            title: Some(app_title().into()),
+            appears_transparent: true,
+            // gpui gives the traffic-light container `button_height + 2 * y`
+            // pixels; with the 48px title bar and the standard 14px buttons,
+            // 17px keeps them vertically centred with the logo and wordmark.
+            traffic_light_position: Some(point(px(9.0), px(17.0))),
+        }),
+        app_owns_titlebar_drag: true,
+        window_decorations: Some(WindowDecorations::Client),
+        // Transparent window so the rounded comic frame's corners and its
+        // hard offset shadow can fall on the desktop instead of a square
+        // window box.
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
 
-        // Ask again once the window is mapped: some compositors ignore the
-        // preference when it arrives with the very first frame.
-        cx.spawn(async move |cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(800))
-                .await;
+    let opened = cx.open_window(options, |window, cx| {
+        window.set_window_title(&app_title());
+        crate::ui::windowing::install(window);
+        let view = cx.new(|cx| SeexUi::new(window, cx));
+        cx.new(|cx| Root::new(view, window, cx).bg(gpui::transparent_black()))
+    });
+    // gpui opens the window asynchronously: bring it to the front and round
+    // its corners once it exists. If the window cannot be created, exit
+    // instead of lingering as an invisible process the user cannot relaunch.
+    cx.spawn(async move |cx| match opened.await {
+        Ok(window) => {
+            cx.update(|cx| cx.activate(true));
+            let _ = window.update(cx, |_, window, _| window.activate_window());
             if !theme::is_comic() {
                 round_window_corners();
             }
-        })
-        .detach();
-    });
+        }
+        Err(error) => {
+            eprintln!("seex: could not open its window: {error}");
+            std::process::exit(1);
+        }
+    })
+    .detach();
+
+    // Ask again once the window is mapped: some compositors ignore the
+    // preference when it arrives with the very first frame.
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_millis(800))
+            .await;
+        if !theme::is_comic() {
+            round_window_corners();
+        }
+    })
+    .detach();
 }
 
 /// The platform's own UI face, in the order Windows itself prefers.
