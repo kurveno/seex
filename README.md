@@ -20,6 +20,11 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
+> [!WARNING]
+> 请务必人工核对 `seex` 导出的元件后再使用。`seex` 不保证所有导出结果都完全可用。
+> 如果发现导出的元件无法正常使用，请[提交 Issue](https://github.com/kurveno/seex/issues/new)，并尽量附上截图和元件编号，方便尽快定位和修复。
+> 现在很多人都借助 AI 完成工作，但 AI 同样可能出错——请务必人工复核，或让具备视觉能力的模型再检查一遍。
+
 ## ✨ 功能与工作流
 
 <div align="center">

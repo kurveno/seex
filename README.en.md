@@ -20,6 +20,11 @@
   <a href="./README.en.md">English</a> | <a href="./README.md">简体中文</a>
 </p>
 
+> [!WARNING]
+> Please manually verify every component exported by `seex` before using it. `seex` does not guarantee that all exports are ready to use.
+> If you find an exported component that does not work properly, please [open an issue](https://github.com/kurveno/seex/issues/new) with a screenshot and the component ID so it can be fixed.
+> Many people now rely on AI tools, but they can make mistakes too — always review the result yourself, or have a vision-capable model check it.
+
 ## ✨ Features & Workflow
 
 <div align="center">
