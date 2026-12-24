@@ -5,6 +5,8 @@ use crate::cadence::{
     export_cadence_batch,
 };
 use crate::cli::KicadVersion;
+use crate::error::{AppError, Result};
+use crate::export_report::BatchReport;
 use crate::kicad::{
     KicadBatchOptions, KicadBatchSummary, KicadExportOptions, KicadLibraryOptions,
     export_kicad_batch,
@@ -57,6 +59,16 @@ pub struct ExportRequest {
     pub kicad_register: bool,
 }
 
+/// The settings here describe the completed run even if the user changes them later.
+pub struct ExportResult {
+    pub target: &'static str,
+    pub mode: &'static str,
+    pub elapsed: String,
+    pub report: BatchReport,
+    pub output_path: String,
+    pub models_with_logo: Vec<String>,
+}
+
 pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
     if let Ok(mut s) = state.lock() {
         s.export_running = true;
@@ -64,7 +76,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
         s.export_progress = Some(ExportProgressState {
             current: 0,
             total: req.ids.len(),
-            message: "Preparing export export...".to_string(),
+            message: "Preparing export...".to_string(),
         });
     }
 
@@ -76,7 +88,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
         } else {
             None
         };
-        let result: Result<String, String> = (|| {
+        let result: Result<(String, BatchReport)> = (|| {
             if let Some(path) = &input_path {
                 write_ids_file(path, &req.ids)?;
             }
@@ -87,7 +99,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                 }
                 let input_path = input_path
                     .as_ref()
-                    .ok_or_else(|| "missing export batch input path".to_string())?;
+                    .ok_or_else(|| AppError::Other("missing export batch input path".into()))?;
                 return run_altium_api(
                     &req,
                     input_path,
@@ -99,17 +111,18 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
 
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
-                .build()
-                .map_err(|err| err.to_string())?;
+                .build()?;
             if is_cadence_target(&req) {
                 return runtime.block_on(async {
                     let summary = export_cadence_batch(build_cadence_batch_options(
                         &req,
                         Some(progress_callback(state.clone())),
                     ))
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    Ok(format_cadence_summary(&req, &summary, started_at.elapsed()))
+                    .await?;
+                    Ok((
+                        format_cadence_summary(&req, &summary, started_at.elapsed()),
+                        summary.report,
+                    ))
                 });
             }
             runtime.block_on(async {
@@ -118,12 +131,12 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                     Some(progress_callback(state.clone())),
                     &models,
                 ))
-                .await
-                .map_err(|e| e.to_string())?;
+                .await?;
                 let mut message = format_kicad_summary(&req, &summary, started_at.elapsed());
                 // KiCad only sees the library once its tables and variable name the
                 // folder; do that here unless the user prefers registering by hand.
-                if req.kicad_register && (summary.success > 0 || summary.skipped > 0) {
+                if req.kicad_register && (summary.report.success > 0 || summary.report.skipped > 0)
+                {
                     if let Some(note) = crate::kicad::register::register_library(
                         &resolve_library_name(&req),
                         &summary.output,
@@ -133,7 +146,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                         message.push_str(&note);
                     }
                 }
-                Ok(message)
+                Ok((message, summary.report))
             })
         })();
 
@@ -141,10 +154,10 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
             let _ = fs::remove_file(path);
         }
 
-        let mut message = match result {
-            Ok(message) => message,
-            Err(err) => format_error(&req, &err, started_at.elapsed()),
-        };
+        let (mut message, report) = result.unwrap_or_else(|error| {
+            let report = BatchReport::from_error(req.ids.len(), error);
+            (format_error(&req, &report, started_at.elapsed()), report)
+        });
         if exports_models(&req) {
             for line in models.summary_lines() {
                 message.push('\n');
@@ -155,7 +168,14 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
         if let Ok(mut s) = state.lock() {
             s.export_running = false;
             s.export_progress = None;
-            s.export_last_result = Some(message.clone());
+            s.export_last_result = Some(Arc::new(ExportResult {
+                target: target_label(&req),
+                mode: mode_label(&req),
+                output_path: normalize_output_path(&req.output_path),
+                elapsed: format_duration(started_at.elapsed()),
+                report,
+                models_with_logo: models.parts_with_logo(),
+            }));
             s.add_debug_log(message);
         }
     });
@@ -205,12 +225,12 @@ fn create_temp_input_path() -> PathBuf {
     ))
 }
 
-fn write_ids_file(path: &PathBuf, ids: &[String]) -> Result<(), String> {
-    let mut file = BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
+fn write_ids_file(path: &PathBuf, ids: &[String]) -> Result<()> {
+    let mut file = BufWriter::new(fs::File::create(path)?);
     for id in ids {
-        writeln!(file, "{}", id).map_err(|e| e.to_string())?;
+        writeln!(file, "{}", id)?;
     }
-    file.flush().map_err(|e| e.to_string())
+    Ok(file.flush()?)
 }
 
 fn run_altium_api(
@@ -219,20 +239,21 @@ fn run_altium_api(
     started_at: Instant,
     progress: ExportProgressCallback,
     models: &Arc<ModelCleanup>,
-) -> Result<String, String> {
+) -> Result<(String, BatchReport)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()
-        .map_err(|err| err.to_string())?;
+        .build()?;
     runtime.block_on(async {
         let client = LcedaClient::new();
         let summary = export_batch(
             &client,
             build_batch_options(req, &input_path.to_path_buf(), Some(progress), models),
         )
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(format_altium_summary(req, &summary, started_at.elapsed()))
+        .await?;
+        Ok((
+            format_altium_summary(req, &summary, started_at.elapsed()),
+            summary.report,
+        ))
     })
 }
 
@@ -241,11 +262,10 @@ fn run_altium_3d_api(
     state: &Arc<Mutex<MonitorState>>,
     started_at: Instant,
     models: &Arc<ModelCleanup>,
-) -> Result<String, String> {
+) -> Result<(String, BatchReport)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()
-        .map_err(|err| err.to_string())?;
+        .build()?;
     runtime.block_on(async {
         let client = LcedaClient::new();
         let output = PathBuf::from(normalize_output_path(&req.output_path));
@@ -267,14 +287,13 @@ fn run_altium_3d_api(
         }))
         .buffer_unordered(parallel);
 
-        let mut success = 0usize;
-        let mut failed = Vec::new();
+        let mut report = BatchReport::new(total, 0);
         let mut completed = 0usize;
         while let Some((id, result)) = jobs.next().await {
             completed += 1;
             match result {
-                Ok(_) => success += 1,
-                Err(error) => failed.push(format!("{id}: {error}")),
+                Ok(_) => report.success += 1,
+                Err(error) => report.record(Some(&id), &error),
             }
             set_progress(
                 state,
@@ -284,23 +303,11 @@ fn run_altium_3d_api(
             );
         }
 
-        let mut lines = vec![
-            if failed.is_empty() {
-                "Status: Success".to_string()
-            } else {
-                "Status: Completed with errors".to_string()
-            },
-            "Target: Altium".to_string(),
-            format!("Elapsed: {}", format_duration(started_at.elapsed())),
-            format!("3D models: success {} | failed {}", success, failed.len()),
-            "Targets: 3D".to_string(),
-            format!("Output directory: {}", output.display()),
-            format!("Parallel: {parallel}"),
-        ];
-        if !failed.is_empty() {
-            lines.push(format!("Failed IDs: {}", failed.join(", ")));
-        }
-        Ok(lines.join("\n"))
+        let mut lines = summary_header(req, &report, started_at.elapsed());
+        lines.push("Targets: 3D".into());
+        lines.push(format!("Output directory: {}", output.display()));
+        lines.push(format!("Parallel: {parallel}"));
+        Ok((lines.join("\n"), report))
     })
 }
 
@@ -499,15 +506,7 @@ fn resolve_library_name(req: &ExportRequest) -> String {
 }
 
 fn format_altium_summary(req: &ExportRequest, summary: &BatchSummary, elapsed: Duration) -> String {
-    let mut lines = vec![
-        "Status: Success".to_string(),
-        "Target: Altium".to_string(),
-        format!("Elapsed: {}", format_duration(elapsed)),
-        format!(
-            "export Altium batch complete. Total: {} | Skipped: {} | Success: {} | Failed: {}",
-            summary.total, summary.skipped, summary.success, summary.failed,
-        ),
-    ];
+    let mut lines = summary_header(req, &summary.report, elapsed);
 
     lines.push(format!(
         "Targets: {} | Merge: {} | Parallel: {}",
@@ -530,10 +529,6 @@ fn format_altium_summary(req: &ExportRequest, summary: &BatchSummary, elapsed: D
         ));
     }
 
-    if !summary.failed_ids.is_empty() {
-        lines.push(format!("Failed IDs: {}", summary.failed_ids.join(", ")));
-    }
-
     if summary.generated_files.is_empty() {
         lines.push(format!("Output directory: {}", summary.output.display()));
         if !req.merge {
@@ -553,15 +548,7 @@ fn format_kicad_summary(
     summary: &KicadBatchSummary,
     elapsed: Duration,
 ) -> String {
-    let mut lines = vec![
-        "Status: Success".to_string(),
-        "Target: KiCad".to_string(),
-        format!("Elapsed: {}", format_duration(elapsed)),
-        format!(
-            "export KiCad batch complete. Total: {} | Skipped: {} | Success: {} | Failed: {}",
-            summary.total, summary.skipped, summary.success, summary.failed,
-        ),
-    ];
+    let mut lines = summary_header(req, &summary.report, elapsed);
 
     lines.push(format!(
         "Targets: {} | Parallel: {}",
@@ -590,17 +577,6 @@ fn format_kicad_summary(
         summary.models.written, summary.models.skipped, summary.models.missing
     ));
 
-    if !summary.failed_ids.is_empty() {
-        lines.push(format!("Failed IDs: {}", summary.failed_ids.join(", ")));
-    }
-
-    if !summary.failure_details.is_empty() {
-        lines.push("Failure details:".to_string());
-        for detail in &summary.failure_details {
-            lines.push(format!("- {}", detail));
-        }
-    }
-
     if summary.generated_files.is_empty() {
         lines.push(format!("Output directory: {}", summary.output.display()));
         lines.push(format!("Folders: {}", target_folders(req).join(", ")));
@@ -618,14 +594,8 @@ fn format_cadence_summary(
     summary: &CadenceBatchSummary,
     elapsed: Duration,
 ) -> String {
-    let mut lines = vec![
-        "Status: Success".to_string(),
-        "Target: Cadence".to_string(),
-        format!("Elapsed: {}", format_duration(elapsed)),
-        format!(
-            "export Cadence batch complete. Total: {} | Skipped: {} | Success: {} | Failed: {}",
-            summary.total, summary.skipped, summary.success, summary.failed,
-        ),
+    let mut lines = summary_header(req, &summary.report, elapsed);
+    lines.extend([
         format!(
             "Targets: {} | Parallel: {}",
             mode_label(req),
@@ -650,7 +620,7 @@ fn format_cadence_summary(
             summary.models_skipped,
             summary.models_missing
         ),
-    ];
+    ]);
     if !summary.placements.is_empty() {
         lines.push("Placed:".to_string());
         for placement in &summary.placements {
@@ -661,15 +631,6 @@ fn format_cadence_summary(
         lines.push("Review notes:".to_string());
         for note in &summary.notes {
             lines.push(format!("- {}", note));
-        }
-    }
-    if !summary.failed_ids.is_empty() {
-        lines.push(format!("Failed IDs: {}", summary.failed_ids.join(", ")));
-    }
-    if !summary.failure_details.is_empty() {
-        lines.push("Failure details:".to_string());
-        for detail in &summary.failure_details {
-            lines.push(format!("- {}", detail));
         }
     }
     if let Some(layout) = &summary.layout {
@@ -709,24 +670,25 @@ fn format_duration(duration: Duration) -> String {
     }
 }
 
-fn format_error(req: &ExportRequest, error: &str, elapsed: Duration) -> String {
-    let target = match normalize_target(&req.target) {
+fn target_label(req: &ExportRequest) -> &'static str {
+    match normalize_target(&req.target) {
         "kicad" => "KiCad",
         "cadence" => "Cadence",
         _ => "Altium",
-    };
-    let failed_ids = crate::extract::extract_lcsc_ids(error);
-    let mut lines = vec![
-        "Status: Failed".to_string(),
-        format!("Target: {target}"),
-        format!("Elapsed: {}", format_duration(elapsed)),
-    ];
-    if !failed_ids.is_empty() {
-        lines.push(format!("Failed IDs: {}", failed_ids.join(", ")));
     }
-    // Always the reason too, on one line: an error that names a part
-    // ("... : SW_X_C2906288") used to show the part number and nothing else.
-    lines.push(error.split_whitespace().collect::<Vec<_>>().join(" "));
+}
+
+fn summary_header(req: &ExportRequest, report: &BatchReport, elapsed: Duration) -> Vec<String> {
+    vec![
+        format!("Status: {}", report.status()),
+        format!("Target: {}", target_label(req)),
+        format!("Elapsed: {}", format_duration(elapsed)),
+        report.to_string(),
+    ]
+}
+
+fn format_error(req: &ExportRequest, report: &BatchReport, elapsed: Duration) -> String {
+    let mut lines = summary_header(req, report, elapsed);
     lines.push(format!("Targets: {}", mode_label(req)));
     lines.push(format!(
         "Output directory: {}",
@@ -863,6 +825,6 @@ mod saved_config_export {
             )))
             .unwrap();
         println!("{summary:#?}");
-        assert_eq!(summary.failed, 0, "{:?}", summary.failure_details);
+        assert_eq!(summary.report.failed(), 0, "{}", summary.report);
     }
 }

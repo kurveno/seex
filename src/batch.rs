@@ -22,6 +22,7 @@ use crate::altium::workflow::{
     load_placed_step_for_pcblib, resolved_footprint_name, step_model_candidates,
 };
 use crate::error::{AppError, Result};
+use crate::export_report::BatchReport;
 use crate::lceda::{LcedaClient, SearchItem};
 use crate::lcsc::{LcscClient, LcscProduct};
 use crate::monitor::ExportProgressCallback;
@@ -63,13 +64,16 @@ fn fill_bgr(color: Option<[u8; 3]>) -> i32 {
 
 #[derive(Debug, Clone)]
 pub struct BatchSummary {
-    pub total: usize,
-    pub skipped: usize,
-    pub success: usize,
-    pub failed: usize,
-    pub failed_ids: Vec<String>,
+    pub report: BatchReport,
     pub output: PathBuf,
     pub generated_files: Vec<PathBuf>,
+}
+
+impl BatchSummary {
+    fn merged_write_error(&mut self, error: AppError) -> AppError {
+        self.report.success = 0;
+        self.report.interrupted(error)
+    }
 }
 
 pub async fn export_batch(client: &LcedaClient, options: BatchOptions) -> Result<BatchSummary> {
@@ -104,11 +108,7 @@ pub async fn export_batch(client: &LcedaClient, options: BatchOptions) -> Result
     }
 
     let mut summary = BatchSummary {
-        total: pending.len() + skipped,
-        skipped,
-        success: 0,
-        failed: 0,
-        failed_ids: Vec::new(),
+        report: BatchReport::new(pending.len() + skipped, skipped),
         output: options.output.clone(),
         generated_files: Vec::new(),
     };
@@ -119,7 +119,7 @@ pub async fn export_batch(client: &LcedaClient, options: BatchOptions) -> Result
         1
     };
     let mut progress = BatchProgress::new(
-        summary.total,
+        summary.report.total,
         actual_parallel,
         batch_mode_label(&options),
         targets,
@@ -127,8 +127,8 @@ pub async fn export_batch(client: &LcedaClient, options: BatchOptions) -> Result
         pending.clone(),
         options.progress.clone(),
     );
-    if summary.skipped > 0 {
-        progress.seed_skipped(summary.skipped, "checkpoint");
+    if summary.report.skipped > 0 {
+        progress.seed_skipped(summary.report.skipped, "checkpoint");
     }
 
     if pending.is_empty() {
@@ -499,11 +499,7 @@ async fn export_batch_merged(
     }
 
     let summary = BatchSummary {
-        total: ids.len(),
-        skipped: 0,
-        success: 0,
-        failed: 0,
-        failed_ids: Vec::new(),
+        report: BatchReport::new(ids.len(), 0),
         output: options.output.clone(),
         generated_files: Vec::new(),
     };
@@ -514,7 +510,7 @@ async fn export_batch_merged(
         1
     };
     let mut progress = BatchProgress::new(
-        summary.total,
+        summary.report.total,
         actual_parallel,
         batch_mode_label(&options),
         targets,
@@ -571,7 +567,7 @@ async fn export_batch_merged_fresh(
     )
     .await?;
 
-    if summary.success == 0 {
+    if summary.report.success == 0 {
         return Err(AppError::Other(
             "no components exported successfully for merged batch".to_string(),
         ));
@@ -595,7 +591,8 @@ async fn export_batch_merged_fresh(
                 "cannot write merged SchLib without any components".to_string(),
             ));
         }
-        write_schlib_records(&schlib_records, &schlib_path)?;
+        write_schlib_records(&schlib_records, &schlib_path)
+            .map_err(|err| summary.merged_write_error(err))?;
         summary.generated_files.push(schlib_path);
     }
     if targets.pcblib {
@@ -604,7 +601,8 @@ async fn export_batch_merged_fresh(
                 "cannot write merged PcbLib without any components".to_string(),
             ));
         }
-        write_pcblib(&pcblib_library, &pcblib_path)?;
+        write_pcblib(&pcblib_library, &pcblib_path)
+            .map_err(|err| summary.merged_write_error(err))?;
         summary.generated_files.push(pcblib_path);
     }
 
@@ -679,7 +677,7 @@ async fn export_batch_merged_append(
     for (index, id) in ids.into_iter().enumerate() {
         let normalized_id = normalize_lcsc_id(&id).unwrap_or_else(|| id.clone());
         if known_identities.contains(&normalized_id) {
-            summary.skipped += 1;
+            summary.report.skipped += 1;
             progress.record_skip(&id, "already present");
             continue;
         }
@@ -720,7 +718,8 @@ async fn export_batch_merged_append(
             &schlib_path,
             &pcblib_path,
             &mut summary,
-        )?;
+        )
+        .map_err(|err| summary.merged_write_error(err))?;
     }
 
     Ok(summary)
@@ -812,7 +811,6 @@ async fn export_merged_components_parallel(
     }
 
     let parallel = options.parallel.max(1).min(indexed_ids.len());
-    let mut first_error = None;
     // Fetching stays continuous: every component is prepared at the batch's own
     // parallelism while the builds that consume them run behind it, rather than the
     // batch being cut into waves that each have to finish before the next starts.
@@ -824,18 +822,14 @@ async fn export_merged_components_parallel(
         parallel,
         summary,
         progress,
-        &mut first_error,
     )
     .await;
 
-    if prepared.is_empty() {
-        if let Some(err) = first_error {
-            return Err(err);
-        }
-        return Ok(Vec::new());
+    if summary.report.failed() > 0 && (prepared.is_empty() || !options.continue_on_error) {
+        return Err(summary.report.stopped());
     }
-    if first_error.is_some() && !options.continue_on_error {
-        return Err(first_error.unwrap());
+    if prepared.is_empty() {
+        return Ok(Vec::new());
     }
 
     prepared.sort_by_key(|prepared| prepared.index);
@@ -879,12 +873,13 @@ async fn export_merged_components_parallel(
         options.append,
         summary,
         progress,
-        &mut first_error,
     )
     .await;
 
-    if summary.failed > 0 && !options.continue_on_error {
-        return Err(first_error.unwrap_or_else(|| AppError::Other("merge export failed".into())));
+    if summary.report.failed() > 0 && (exported.is_empty() || !options.continue_on_error) {
+        // Nothing has been written to the merged library yet.
+        summary.report.success = 0;
+        return Err(summary.report.stopped());
     }
 
     exported.sort_by_key(|exported| exported.index);
@@ -899,7 +894,6 @@ async fn prepare_merged_components_parallel(
     parallel: usize,
     summary: &mut BatchSummary,
     progress: &mut BatchProgress,
-    first_error: &mut Option<AppError>,
 ) -> Vec<PreparedMergeComponent> {
     let semaphore = Arc::new(Semaphore::new(parallel));
     let mut join_set = JoinSet::new();
@@ -930,20 +924,13 @@ async fn prepare_merged_components_parallel(
         match joined {
             Ok((_id, Ok(item))) => prepared.push(item),
             Ok((id, Err(err))) => {
-                summary.failed += 1;
-                summary.failed_ids.push(id.clone());
+                summary.report.record(Some(&id), &err);
                 progress.record_failure(&id, &err);
-                if first_error.is_none() {
-                    *first_error = Some(err);
-                }
             }
             Err(err) => {
-                summary.failed += 1;
                 let batch_err = AppError::Other(format!("merge prepare task join failed: {err}"));
+                summary.report.record(None, &batch_err);
                 progress.record_failure("<join>", &batch_err);
-                if first_error.is_none() {
-                    *first_error = Some(batch_err);
-                }
             }
         }
     }
@@ -1024,7 +1011,6 @@ async fn build_merged_components_parallel(
     as_records: bool,
     summary: &mut BatchSummary,
     progress: &mut BatchProgress,
-    first_error: &mut Option<AppError>,
 ) -> Vec<IndexedMergeArtifacts> {
     let semaphore = Arc::new(Semaphore::new(parallel));
     let merged_pcblib_file = Arc::new(merged_pcblib_file.to_string());
@@ -1066,25 +1052,18 @@ async fn build_merged_components_parallel(
     while let Some(joined) = join_set.join_next().await {
         match joined {
             Ok((id, Ok(item))) => {
-                summary.success += 1;
+                summary.report.success += 1;
                 progress.record_success(&id, Some(&item.artifacts.component_name));
                 exported.push(item);
             }
             Ok((id, Err(err))) => {
-                summary.failed += 1;
-                summary.failed_ids.push(id.clone());
+                summary.report.record(Some(&id), &err);
                 progress.record_failure(&id, &err);
-                if first_error.is_none() {
-                    *first_error = Some(err);
-                }
             }
             Err(err) => {
-                summary.failed += 1;
                 let batch_err = AppError::Other(format!("merge build task join failed: {err}"));
+                summary.report.record(None, &batch_err);
                 progress.record_failure("<join>", &batch_err);
-                if first_error.is_none() {
-                    *first_error = Some(batch_err);
-                }
             }
         }
     }
@@ -1247,16 +1226,16 @@ async fn run_sequential(
     for id in pending {
         match export_component(&client, &options, targets, &id).await {
             Ok(exported) => {
-                append_checkpoint(checkpoint_path, &id)?;
-                summary.success += 1;
+                append_checkpoint(checkpoint_path, &id)
+                    .map_err(|e| summary.report.interrupted(e))?;
+                summary.report.success += 1;
                 progress.record_success(&id, Some(&exported.display_name));
             }
             Err(err) => {
-                summary.failed += 1;
-                summary.failed_ids.push(id.clone());
+                summary.report.record(Some(&id), &err);
                 progress.record_failure(&id, &err);
                 if !options.continue_on_error {
-                    return Err(err);
+                    return Err(summary.report.stopped());
                 }
             }
         }
@@ -1291,35 +1270,28 @@ async fn run_parallel(
         });
     }
 
-    let mut first_error = None;
     while let Some(joined) = join_set.join_next().await {
         match joined {
             Ok((id, Ok(exported))) => {
-                append_checkpoint(checkpoint_path, &id)?;
-                summary.success += 1;
+                append_checkpoint(checkpoint_path, &id)
+                    .map_err(|e| summary.report.interrupted(e))?;
+                summary.report.success += 1;
                 progress.record_success(&id, Some(&exported.display_name));
             }
             Ok((id, Err(err))) => {
-                summary.failed += 1;
-                summary.failed_ids.push(id.clone());
+                summary.report.record(Some(&id), &err);
                 progress.record_failure(&id, &err);
-                if first_error.is_none() {
-                    first_error = Some(err);
-                }
             }
             Err(err) => {
-                summary.failed += 1;
                 let batch_err = AppError::Other(format!("batch task join failed: {err}"));
+                summary.report.record(None, &batch_err);
                 progress.record_failure("<join>", &batch_err);
-                if first_error.is_none() {
-                    first_error = Some(batch_err);
-                }
             }
         }
     }
 
-    if summary.failed > 0 && !options.continue_on_error {
-        return Err(first_error.unwrap_or_else(|| AppError::Other("batch export failed".into())));
+    if summary.report.failed() > 0 && !options.continue_on_error {
+        return Err(summary.report.stopped());
     }
 
     Ok(())

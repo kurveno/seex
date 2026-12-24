@@ -58,6 +58,7 @@ use crate::easyeda::ComponentData;
 use crate::easyeda::EasyedaApi;
 use crate::easyeda::step_logo::plain_model;
 use crate::error::{AppError, Result};
+use crate::export_report::BatchReport;
 use crate::kicad::workflow::{apply_requested_metadata, validate_lcsc_id};
 use crate::kicad::{KiFootprint, KiSymbol, build_ki_footprint, build_ki_symbol};
 use crate::lcsc::LcscClient;
@@ -184,12 +185,7 @@ fn is_absolute_path(value: &str) -> bool {
 
 #[derive(Debug, Clone, Default)]
 pub struct CadenceBatchSummary {
-    pub total: usize,
-    pub skipped: usize,
-    pub success: usize,
-    pub failed: usize,
-    pub failed_ids: Vec<String>,
-    pub failure_details: Vec<String>,
+    pub report: BatchReport,
     pub generated_files: Vec<PathBuf>,
     pub output: PathBuf,
     pub notes: Vec<String>,
@@ -748,8 +744,7 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
     }
 
     let mut summary = CadenceBatchSummary {
-        total: ids.len() + skipped,
-        skipped,
+        report: BatchReport::new(ids.len() + skipped, skipped),
         output: work_parent.clone(),
         cadence_root: tools.root.clone(),
         layout: Some(library.clone()),
@@ -800,24 +795,24 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
     }
 
     let mut generated = Vec::new();
-    let mut first_error = None;
     let mut fetched = 0usize;
     while let Some(joined) = join_set.join_next().await {
         fetched += 1;
         match joined {
             Ok((_, Ok(component))) => generated.push(component),
-            Ok((id, Err(err))) => record_failure(&mut summary, &mut first_error, &id, err),
-            Err(err) => record_failure(
-                &mut summary,
-                &mut first_error,
-                "?",
-                AppError::Other(format!("Cadence task join failed: {err}")),
+            Ok((id, Err(err))) => summary.report.record(Some(&id), &err),
+            Err(err) => summary.report.record(
+                None,
+                &AppError::Other(format!("Cadence task join failed: {err}")),
             ),
         }
         report(
             &options,
             &summary,
-            &format!("Converted {fetched}/{}", summary.total - summary.skipped),
+            &format!(
+                "Converted {fetched}/{}",
+                summary.report.total - summary.report.skipped
+            ),
         );
     }
     generated.sort_by(|a, b| a.lcsc_id.cmp(&b.lcsc_id));
@@ -863,21 +858,24 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
         let mut failed_footprints: HashSet<String> = HashSet::new();
         while let Some(joined) = jobs.join_next().await {
             done += 1;
-            if let Ok((id, name, result)) = joined {
-                match result {
-                    Ok(notes) => {
-                        summary.footprints_built += 1;
-                        summary.notes.extend(
-                            notes
-                                .iter()
-                                .map(|note| format!("{id}: footprint {name}: {note}")),
-                        );
-                    }
-                    Err(err) => {
-                        failed_ids.insert(id.clone());
-                        failed_footprints.insert(name);
-                        record_failure(&mut summary, &mut first_error, &id, err);
-                    }
+            let (id, name, result) = joined.map_err(|err| {
+                summary
+                    .report
+                    .interrupted(AppError::Other(format!("Allegro task failed: {err}")))
+            })?;
+            match result {
+                Ok(notes) => {
+                    summary.footprints_built += 1;
+                    summary.notes.extend(
+                        notes
+                            .iter()
+                            .map(|note| format!("{id}: footprint {name}: {note}")),
+                    );
+                }
+                Err(err) => {
+                    failed_ids.insert(id.clone());
+                    failed_footprints.insert(name);
+                    summary.report.record(Some(&id), &err);
                 }
             }
             report(
@@ -892,11 +890,9 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
                 && failed_footprints.contains(&component.footprint_name)
                 && failed_ids.insert(component.lcsc_id.clone())
             {
-                record_failure(
-                    &mut summary,
-                    &mut first_error,
-                    &component.lcsc_id,
-                    AppError::Other(format!(
+                summary.report.record(
+                    Some(&component.lcsc_id),
+                    &AppError::Other(format!(
                         "shared footprint {} could not be built",
                         component.footprint_name
                     )),
@@ -923,10 +919,11 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
             &format!("Building Capture library {}", olb_file_name(&olb)),
         );
         let lib_work = work.path().join(format!("olb{index}"));
-        fs::create_dir_all(&lib_work)?;
+        fs::create_dir_all(&lib_work).map_err(|e| summary.report.interrupted(e.into()))?;
         let fragments: Vec<String> = parts.iter().filter_map(|c| c.part_xml.clone()).collect();
         let xml = lib_work.join("parts.xml");
-        fs::write(&xml, render_library_xml(&olb_file_name(&olb), &fragments))?;
+        fs::write(&xml, render_library_xml(&olb_file_name(&olb), &fragments))
+            .map_err(|e| summary.report.interrupted(e.into()))?;
         let tools = tools.clone();
         let target = olb.clone();
         // Read at the start of this export; nothing has written to it since.
@@ -948,12 +945,7 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
             Err(err) => {
                 for component in &parts {
                     failed_ids.insert(component.lcsc_id.clone());
-                    summary.failed_ids.push(component.lcsc_id.clone());
-                    summary.failed += 1;
-                }
-                summary.failure_details.push(err.to_string());
-                if first_error.is_none() {
-                    first_error = Some(err);
+                    summary.report.record(Some(&component.lcsc_id), &err);
                 }
             }
         }
@@ -963,7 +955,7 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
         if failed_ids.contains(&component.lcsc_id) {
             continue;
         }
-        summary.success += 1;
+        summary.report.success += 1;
         match component.model {
             Some(ModelOutcome::Written) => summary.models_written += 1,
             Some(ModelOutcome::Skipped) => summary.models_skipped += 1,
@@ -991,13 +983,10 @@ pub async fn export_cadence_batch(options: CadenceBatchOptions) -> Result<Cadenc
     outputs.dedup();
     summary.generated_files = outputs;
 
-    if summary.failed > 0 && !options.continue_on_error {
-        return Err(first_error.unwrap_or_else(|| AppError::Other("Cadence export failed".into())));
-    }
-    if summary.success == 0 && summary.skipped == 0 {
-        return Err(first_error.unwrap_or_else(|| {
-            AppError::Other("no Cadence components exported successfully".to_string())
-        }));
+    if (summary.report.failed() > 0 && !options.continue_on_error)
+        || summary.report.success + summary.report.skipped == 0
+    {
+        return Err(summary.report.stopped());
     }
     Ok(summary)
 }
@@ -1988,6 +1977,9 @@ async fn generate_component(
     if options.targets_model_3d() {
         model = Some(match &component.model_3d {
             _ if library_model.is_some() => ModelOutcome::Library,
+            None if !options.targets_symbol() && !options.targets_footprint() => {
+                return Err(AppError::MissingModelUuid);
+            }
             None => ModelOutcome::Missing,
             Some(_) if !owner => ModelOutcome::Shared,
             Some(_) if model_path.exists() && !options.force => ModelOutcome::Skipped,
@@ -2234,25 +2226,12 @@ fn pin_labels(component: &crate::easyeda::ComponentData) -> PinLabels {
     }
 }
 
-fn record_failure(
-    summary: &mut CadenceBatchSummary,
-    first_error: &mut Option<AppError>,
-    id: &str,
-    err: AppError,
-) {
-    summary.failed += 1;
-    summary.failed_ids.push(id.to_string());
-    summary.failure_details.push(format!("{id}: {err}"));
-    if first_error.is_none() {
-        *first_error = Some(err);
-    }
-}
-
 fn report(options: &CadenceBatchOptions, summary: &CadenceBatchSummary, message: &str) {
     if let Some(progress) = &options.progress {
         progress(
-            (summary.success + summary.failed + summary.skipped).min(summary.total),
-            summary.total,
+            (summary.report.success + summary.report.failed() + summary.report.skipped)
+                .min(summary.report.total),
+            summary.report.total,
             message,
         );
     }

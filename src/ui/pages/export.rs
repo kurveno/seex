@@ -2,10 +2,11 @@
 //! underneath.
 //!
 //! Ported from `SeexApp::export_page` in `src/main.rs`. The two panels, the
-//! 180px label column, the scope buttons, and the toggle row are the same; the
-//! failed-ID list, which used to pop up over the page, is now shown inside the
-//! export panel where it cannot cover anything.
+//! 180px label column, the scope buttons, and the toggle row are the same.
+//! Failed components appear between the run and the settings.
 
+use crate::export_report::{Failure, FailureKind};
+use crate::exporter::ExportResult;
 use gpui::*;
 
 use crate::ui::app::{ColorSlot, FileDialogKind, HintArea, InputSlot, PathField, SeexUi};
@@ -15,25 +16,109 @@ use crate::ui::{components, locale, theme};
 const BODY: f32 = 20.0;
 const SMALL: f32 = 14.0;
 
-/// The five numbers `render_export_metrics` scraped out of an export result.
-fn metric_values(result: &str) -> Vec<(&'static str, String)> {
-    let mut metrics: Vec<(&'static str, String)> = Vec::new();
-    for line in result.lines().filter(|line| !line.trim().is_empty()) {
-        let trimmed = line.trim();
-        if let Some(value) = trimmed.strip_prefix("Elapsed:") {
-            metrics.push(("Elapsed", value.trim().to_string()));
-        } else if trimmed.contains("Total:") {
-            for key in ["Total", "Success", "Skipped", "Failed"] {
-                if let Some((_, value)) = trimmed.split_once(&format!("{key}:")) {
-                    metrics.push((
-                        key,
-                        value.split('|').next().unwrap_or(value).trim().to_string(),
-                    ));
-                }
-            }
-        }
+fn guidance(kind: FailureKind, lang: Lang) -> &'static str {
+    use FailureKind::*;
+    let (en, zh) = match kind {
+        InvalidId => (
+            "Check the LCSC ID. It should be C followed by digits.",
+            "请检查立创商城编号，应为字母 C 加数字。",
+        ),
+        NotFound => (
+            "We couldn’t find this part or file. Check the ID on LCSC and try again.",
+            "未找到元件或所需文件。请在立创商城核对编号后重试。",
+        ),
+        MissingLibraryData => (
+            "The symbol or footprint is missing. Try exporting just the one you need.",
+            "缺少符号或封装。可以尝试单独导出需要的部分。",
+        ),
+        MissingFootprint => (
+            "No usable footprint was available. Try exporting the symbol on its own.",
+            "没有可用的封装。可以尝试单独导出原理图符号。",
+        ),
+        MissingModel => (
+            "No 3D model was available. You can still try the symbol or footprint.",
+            "没有可用的 3D 模型。可以尝试导出符号或封装。",
+        ),
+        Timeout => (
+            "The export timed out. Try again with fewer parts at once.",
+            "导出超时。请减少一次导出的元件数量后重试。",
+        ),
+        Network => (
+            "We couldn’t reach the data service. Check your connection and try again.",
+            "无法连接到元件数据服务。请检查网络后重试。",
+        ),
+        Service => (
+            "The data service couldn’t complete the request. Please try again later.",
+            "元件数据服务暂时无法完成请求，请稍后重试。",
+        ),
+        Permission => (
+            "The file may be locked. Close it or choose a writable folder.",
+            "文件可能被占用。请关闭该文件或选择有写入权限的目录。",
+        ),
+        AlreadyExists => (
+            "The library already exists. Choose a new name or turn on Append.",
+            "库已存在。请使用新的库名称，或开启追加模式。",
+        ),
+        File => (
+            "We couldn’t access a file. Check the folder and available disk space.",
+            "无法读写文件。请检查目录和磁盘剩余空间。",
+        ),
+        InvalidData => (
+            "We couldn’t read the part data. Try again later or report this ID.",
+            "无法读取元件数据。请稍后重试，或反馈此编号。",
+        ),
+        Conversion => (
+            "We couldn’t convert the part. Try exporting the symbol and footprint separately.",
+            "元件转换失败。请尝试分别导出符号和封装。",
+        ),
+        CadenceSetup => (
+            "We couldn’t find the Cadence tools. Check the Cadence installation folder.",
+            "找不到 Cadence 工具。请检查所选的 Cadence 安装目录。",
+        ),
+        Unknown => (
+            "We couldn’t finish the export. Try again and report it if it keeps happening.",
+            "未能完成导出。请重试，如果仍然失败，欢迎反馈。",
+        ),
+    };
+    match lang {
+        Lang::En => en,
+        Lang::Zh => zh,
     }
-    metrics
+}
+
+// Only send a validated part number and predefined labels to GitHub.
+// Raw errors can contain local paths, URLs and unrelated part numbers.
+fn issue_url(result: &ExportResult, failure: &Failure, lang: Lang) -> reqwest::Url {
+    let id = failure
+        .id
+        .as_deref()
+        .filter(|id| crate::kicad::workflow::validate_lcsc_id(id).is_ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let target = result.target;
+    let mode = result.mode;
+    let reason = guidance(failure.kind, lang);
+    let version = env!("CARGO_PKG_VERSION");
+    let (title, body) = match lang {
+        Lang::En => (
+            format!("{target} {mode} export failed {id}"),
+            format!(
+                "LCSC ID: {id}\nTarget: {target}\nMode: {mode}\nseex: {version}\nMessage: {reason}\n\nWhat happened when you tried again? Add a screenshot if helpful."
+            ),
+        ),
+        Lang::Zh => (
+            format!("{target} {mode} 导出失败 {id}"),
+            format!(
+                "立创商城编号：{id}\n导出目标：{target}\n导出模式：{mode}\nseex：{version}\n提示：{reason}\n\n请补充重试后的情况，必要时可附上截图。"
+            ),
+        ),
+    };
+    let mut url = reqwest::Url::parse(&format!("{}/issues/new", super::more::REPO_URL))
+        .expect("valid seex repository URL");
+    url.query_pairs_mut()
+        .append_pair("title", title.trim())
+        .append_pair("body", &body);
+    url
 }
 
 fn metric_labels() -> [&'static str; 5] {
@@ -41,56 +126,6 @@ fn metric_labels() -> [&'static str; 5] {
         Lang::En => ["Elapsed", "Total", "Success", "Skipped", "Failed"],
         Lang::Zh => ["耗时", "总数", "成功", "跳过", "失败"],
     }
-}
-
-fn failed_ids(result: &str) -> Vec<String> {
-    result
-        .lines()
-        .find(|line| line.trim().to_ascii_lowercase().starts_with("failed ids:"))
-        .map(|line| crate::extract::extract_lcsc_ids(line))
-        .unwrap_or_default()
-}
-
-/// The reason a run failed, for the page to show.
-///
-/// A failed run reports no counts, so without this a failure that never got as far as
-/// exporting anything looked like a run that did nothing at all.
-fn failure_reason(result: &str) -> Option<String> {
-    let mut lines = result.lines().map(str::trim).filter(|l| !l.is_empty());
-    let status = lines.clone().find(|line| line.starts_with("Status:"))?;
-    if !status.to_ascii_lowercase().contains("failed") {
-        return None;
-    }
-    lines
-        .find(|line| {
-            ![
-                "Status:",
-                "Target:",
-                "Elapsed:",
-                "Failed IDs:",
-                "Failed ids:",
-                "Targets:",
-                "Output directory:",
-                "Library name:",
-                "Parallel:",
-                "Continue on error:",
-            ]
-            .iter()
-            .any(|prefix| line.starts_with(prefix))
-        })
-        .map(ToOwned::to_owned)
-}
-
-/// The parts whose exported 3D model still carries the EasyEDA logo.
-fn models_with_logo(result: &str) -> Option<String> {
-    result
-        .lines()
-        .find_map(|line| {
-            line.trim()
-                .strip_prefix(crate::step_model::LOGO_KEPT_PREFIX)
-        })
-        .map(|parts| parts.trim().to_string())
-        .filter(|parts| !parts.is_empty())
 }
 
 /// The symbol location as the Cadence back end takes it. An `.olb` is used as
@@ -129,6 +164,11 @@ impl SeexUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let result = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|s| s.export_last_result.clone());
         let mut page = div()
             .flex()
             .flex_col()
@@ -136,23 +176,20 @@ impl SeexUi {
             .h_full()
             .min_h(px(0.0))
             .gap(px(10.0))
-            .child(self.export_run_panel(cx));
-        // Only show the failures panel when there is something in it.
-        if !self.last_failed_ids().is_empty() {
-            page = page.child(self.failed_ids_panel(cx));
+            .child(self.export_run_panel(result.as_deref(), cx));
+        if let Some(result) = result.as_ref().filter(|r| r.report.failed() > 0) {
+            page = page.child(self.failed_ids_panel(result, cx));
         }
         page.child(self.export_settings_panel(window, cx))
             .into_any_element()
     }
 
-    /// The failed components of the last run, given the bottom of the page.
-    ///
-    /// They used to be one comma-joined line inside the run panel, which cut
-    /// them off as soon as there were a few; here each id is a chip of its own
-    /// and the list scrolls rather than clipping.
-    fn failed_ids_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let ids = self.last_failed_ids();
-        let count = ids.len();
+    fn failed_ids_panel(
+        &mut self,
+        result: &std::sync::Arc<ExportResult>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_ids = result.report.failed_ids().next().is_some();
         let accent = theme::danger();
 
         let mut body = div().flex().flex_col().gap(px(8.0)).w_full().child(
@@ -163,55 +200,67 @@ impl SeexUi {
                 .gap(px(10.0))
                 .w_full()
                 .child(components::panel_title(locale::t("Failed IDs", "失败 ID")))
-                .child(components::count_chip(count, accent))
+                .child(components::count_chip(result.report.failed(), accent))
                 .child(
                     div()
                         .flex_1()
                         .text_size(px(SMALL))
                         .text_color(theme::muted())
                         .child(locale::t(
-                            "Components the last export could not write.",
-                            "上次导出未能写入的元件。",
+                            "Still stuck? Open a GitHub draft to review before submitting.",
+                            "重试后仍有问题？可打开 GitHub 反馈草稿，核对后再提交。",
                         )),
                 )
                 .child(components::button(
                     "copy-failed-ids",
                     locale::t("Copy IDs", "复制 ID"),
-                    count > 0,
+                    has_ids,
                     cx.listener(|this, _event: &ClickEvent, _window, cx| {
                         this.copy_failed_ids(cx);
                     }),
                 )),
         );
-        let mut chips = div().flex().flex_row().flex_wrap().gap(px(8.0)).w_full();
-        for id in &ids {
-            chips = chips.child(components::chip(id.clone(), theme::danger()));
+        let mut rows = div().flex().flex_col().gap(px(8.0)).w_full();
+        for (index, failure) in result.report.failures.iter().enumerate() {
+            let run = result.clone();
+            let button = components::small_button(
+                ("report-failure", index),
+                locale::t("Report on GitHub ↗", "在 GitHub 反馈 ↗"),
+                move |_event, _window, cx| {
+                    let url = issue_url(&run, &run.report.failures[index], locale::lang());
+                    cx.open_url(url.as_str());
+                },
+            );
+            rows = rows.child(
+                div().flex().items_center().w_full().gap(px(10.0)).flex_shrink_0()
+                    .child(components::chip(failure.id.clone().unwrap_or_else(|| locale::t("Export", "导出").into()), accent))
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(SMALL)).text_color(theme::text_color())
+                        .child(guidance(failure.kind, locale::lang())))
+                    .child(components::hint(button.flex_shrink_0(),
+                        locale::t("Review the ID, target, mode, version and message on GitHub. Logs and paths stay local.",
+                            "在 GitHub 核对编号、导出目标、模式、版本和提示。日志和路径仅保留在本地。"),
+                        HintArea::StatusBar, cx)),
+            );
         }
         body = body.child(
             div()
                 .id("failed-ids-scroll")
                 .w_full()
-                .max_h(px(72.0))
+                .max_h(px(112.0))
                 .overflow_y_scroll()
-                .child(chips),
+                .child(rows),
         );
 
         components::section(body).into_any_element()
     }
 
-    /// The ids the last export failed on.
-    fn last_failed_ids(&self) -> Vec<String> {
-        self.state
+    fn copy_failed_ids(&mut self, cx: &mut Context<Self>) {
+        let result = self
+            .state
             .lock()
             .ok()
-            .and_then(|state| state.export_last_result.clone())
-            .map(|result| failed_ids(&result))
-            .unwrap_or_default()
-    }
-
-    /// Copies the failed ids, the way the Monitor page copies the matched ones.
-    fn copy_failed_ids(&mut self, cx: &mut Context<Self>) {
-        let ids = self.last_failed_ids();
+            .and_then(|s| s.export_last_result.clone());
+        let ids: Vec<_> = result.iter().flat_map(|r| r.report.failed_ids()).collect();
         if ids.is_empty() {
             self.show_toast_info(locale::t("No failed IDs to copy", "没有可复制的失败 ID"));
         } else {
@@ -226,19 +275,21 @@ impl SeexUi {
         cx.notify();
     }
 
-    fn export_run_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let (matched_count, running, result, progress, output_path) = self
+    fn export_run_panel(
+        &mut self,
+        result: Option<&ExportResult>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (matched_count, running, progress) = self
             .state
             .lock()
             .map(|state| {
                 (
                     state.matched.len(),
                     state.export_running,
-                    state.export_last_result.clone(),
                     state.export_progress.as_ref().map(|progress| {
                         (progress.current, progress.total, progress.message.clone())
                     }),
-                    state.export_output_path.clone(),
                 )
             })
             .unwrap_or_default();
@@ -330,8 +381,16 @@ impl SeexUi {
             body = body.child(div().flex().flex_row().items_center().w_full().child(bar));
         }
 
-        if let Some(result) = &result {
-            let metrics = metric_values(result);
+        if let Some(result) = result {
+            let report = &result.report;
+            let output_path = &result.output_path;
+            let metrics = [
+                result.elapsed.clone(),
+                report.total.to_string(),
+                report.success.to_string(),
+                report.skipped.to_string(),
+                report.failed().to_string(),
+            ];
             let mut metric_row = div()
                 .flex()
                 .flex_row()
@@ -340,15 +399,13 @@ impl SeexUi {
                 .gap(px(10.0))
                 .w_full();
             for (index, label) in metric_labels().iter().enumerate() {
-                let key = ["Elapsed", "Total", "Success", "Skipped", "Failed"][index];
-                let value = metrics
-                    .iter()
-                    .find(|(name, _)| *name == key)
-                    .map(|(_, value)| value.clone())
-                    .unwrap_or_else(|| "0".to_string());
-                let color = if key == "Elapsed" || key == "Success" {
+                if index >= 2 && report.error.is_some() && report.completed() == 0 {
+                    continue;
+                }
+                let value = &metrics[index];
+                let color = if index == 2 && report.success > 0 {
                     theme::success()
-                } else if key == "Failed" && value != "0" {
+                } else if index == 4 && report.failed() > 0 {
                     theme::danger()
                 } else {
                     theme::text_color()
@@ -356,7 +413,8 @@ impl SeexUi {
                 metric_row =
                     metric_row.child(components::pill_text(format!("{label} {value}"), color));
             }
-            if !output_path.trim().is_empty() {
+            let has_output = report.success + report.skipped > 0 && !output_path.trim().is_empty();
+            if has_output {
                 let path = output_path.clone();
                 let error_prefix: SharedString =
                     locale::t("Folder not found: ", "目录不存在：").into();
@@ -381,7 +439,19 @@ impl SeexUi {
                 ));
             }
             body = body.child(metric_row);
-            if !output_path.trim().is_empty() {
+            if let Some(error) = &report.error {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .text_size(px(BODY))
+                        .text_color(theme::danger())
+                        .child(guidance(error.kind, locale::lang())),
+                );
+            } else if report.completed() < report.total {
+                body = body.child(div().w_full().text_size(px(SMALL)).text_color(theme::danger())
+                    .child(locale::t("Export stopped early. Some parts weren’t written. Retry after resolving the failures.",
+                        "导出提前停止，部分元件尚未写入。请解决下列问题后重试。")));
+            } else if has_output && report.failed() == 0 {
                 body = body.child(
                     div()
                         .w_full()
@@ -396,16 +466,8 @@ impl SeexUi {
             }
         }
 
-        if let Some(reason) = result.as_deref().and_then(failure_reason) {
-            body = body.child(
-                div()
-                    .w_full()
-                    .text_size(px(BODY))
-                    .text_color(theme::danger())
-                    .child(reason),
-            );
-        }
-        if let Some(parts) = result.as_deref().and_then(models_with_logo) {
+        if let Some(run) = result.filter(|run| !run.models_with_logo.is_empty()) {
+            let parts = run.models_with_logo.join(", ");
             let message = match locale::lang() {
                 Lang::En => format!(
                     "The EasyEDA logo could not be removed from these 3D models; the original models were exported: {parts}"
@@ -1262,9 +1324,11 @@ pub(crate) fn open_folder(path: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::failure_reason;
     use super::open_folder;
     use super::symbol_library;
+    use super::{ExportResult, FailureKind, Lang, guidance, issue_url};
+    use crate::error::AppError;
+    use crate::export_report::BatchReport;
 
     #[test]
     fn opening_a_missing_folder_names_the_missing_path() {
@@ -1286,20 +1350,52 @@ mod tests {
     }
 
     #[test]
-    fn names_the_reason_a_run_failed() {
-        let failed = "Status: Failed\nTarget: Altium\nElapsed: 0.01s\n\
-            io error: Access is denied. (os error 5)\nTargets: Full\n\
-            Output directory: C:/libs\nLibrary name: conn";
-        assert_eq!(
-            failure_reason(failed).as_deref(),
-            Some("io error: Access is denied. (os error 5)")
+    fn drafts_contain_only_the_selected_id_and_safe_run_details_in_either_language() {
+        let mut report = BatchReport::new(3, 0);
+        report.record(Some("C12345"), &AppError::MissingModelUuid);
+        report.record(
+            Some("C48997950"),
+            &AppError::InvalidResponse("private /Users/test/C12345?token=secret".into()),
         );
-    }
-
-    #[test]
-    fn says_nothing_about_a_run_that_worked() {
-        let ok = "Status: Success\nTarget: Altium\nElapsed: 1.00s\n\
-            export Altium batch complete. Total: 1 | Skipped: 0 | Success: 1 | Failed: 0";
-        assert_eq!(failure_reason(ok), None);
+        report.record(
+            Some("C12345&body=/Users/secret"),
+            &AppError::Other("private".into()),
+        );
+        let result = ExportResult {
+            target: "Altium",
+            mode: "PcbLib",
+            report,
+            output_path: "/Users/test".into(),
+            elapsed: "1s".into(),
+            models_with_logo: Vec::new(),
+        };
+        for lang in [Lang::En, Lang::Zh] {
+            let url = issue_url(&result, &result.report.failures[1], lang);
+            assert_eq!(url.host_str(), Some("github.com"));
+            assert_eq!(url.path(), "/kurveno/seex/issues/new");
+            let fields = url
+                .query_pairs()
+                .collect::<std::collections::HashMap<_, _>>();
+            assert_eq!(fields.len(), 2);
+            assert!(fields["title"].contains("C48997950"));
+            for expected in [
+                "C48997950",
+                "Altium",
+                "PcbLib",
+                env!("CARGO_PKG_VERSION"),
+                guidance(FailureKind::InvalidData, lang),
+            ] {
+                assert!(fields["body"].contains(expected), "{expected}");
+            }
+            let invalid = issue_url(&result, &result.report.failures[2], lang);
+            for private in ["C12345", "Users", "private", "secret"] {
+                assert!(
+                    invalid
+                        .query_pairs()
+                        .all(|(_, value)| !value.contains(private))
+                );
+                assert!(fields.values().all(|value| !value.contains(private)));
+            }
+        }
     }
 }

@@ -768,7 +768,7 @@ fn export_to_scratch_folder() {
     for line in &summary.placements {
         println!("PLACED {line}");
     }
-    assert_eq!(summary.failed, 0, "{:?}", summary.failure_details);
+    assert_eq!(summary.report.failed(), 0, "{}", summary.report);
 }
 
 /// Grid and IPC-7351 audit of real parts (needs network):

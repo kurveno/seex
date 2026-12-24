@@ -11,6 +11,7 @@ use tokio::task::JoinSet;
 
 use crate::easyeda::{ComponentData, EasyedaApi};
 use crate::error::{AppError, EasyedaError, Result};
+use crate::export_report::BatchReport;
 use crate::kicad::{
     KicadExportOptions, KicadLibraryOptions, LibraryManager, ModelExportStatus, ModelStageStatus,
     convert_3d_model, convert_footprint, convert_symbol,
@@ -51,12 +52,7 @@ pub struct KicadBatchOptions {
 
 #[derive(Debug, Clone)]
 pub struct KicadBatchSummary {
-    pub total: usize,
-    pub skipped: usize,
-    pub success: usize,
-    pub failed: usize,
-    pub failed_ids: Vec<String>,
-    pub failure_details: Vec<String>,
+    pub report: BatchReport,
     pub generated_files: Vec<PathBuf>,
     pub output: PathBuf,
     pub timings: KicadStageTimings,
@@ -149,12 +145,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
     };
     let (ids, skipped) = pending_ids(options.ids.clone(), &completed);
     let mut summary = KicadBatchSummary {
-        total: ids.len() + skipped,
-        skipped,
-        success: 0,
-        failed: 0,
-        failed_ids: Vec::new(),
-        failure_details: Vec::new(),
+        report: BatchReport::new(ids.len() + skipped, skipped),
         generated_files: generated_files_for(&manager, &options.export),
         output: options.library.output.clone(),
         timings: KicadStageTimings::default(),
@@ -166,7 +157,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
         // uses: the two targets report a run the same way.
         progress(
             skipped,
-            summary.total,
+            summary.report.total,
             &crate::progress::starting(ids.len()),
         );
     }
@@ -190,7 +181,7 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
         let semaphore = semaphore.clone();
         let progress = options.progress.clone();
         let done = Arc::clone(&done);
-        let total = summary.total;
+        let total = summary.report.total;
         join_set.spawn(async move {
             let _permit = semaphore
                 .acquire_owned()
@@ -233,69 +224,43 @@ pub async fn export_kicad_batch(options: KicadBatchOptions) -> Result<KicadBatch
         });
     }
 
-    let mut first_error = None;
     while let Some(joined) = join_set.join_next().await {
         match joined {
             Ok((id, Ok(exported))) => {
-                append_checkpoint(&checkpoint_path, &id)?;
-                summary.success += 1;
+                append_checkpoint(&checkpoint_path, &id)
+                    .map_err(|e| summary.report.interrupted(e))?;
+                summary.report.success += 1;
                 summary.timings.add(exported.timings);
                 summary.models.record(exported.model);
                 if let Some(progress) = &options.progress {
                     progress(
-                        summary.success + summary.failed + summary.skipped,
-                        summary.total,
+                        summary.report.completed(),
+                        summary.report.total,
                         &crate::progress::exported(&id, Some(&exported.component_name)),
                     );
                 }
             }
             Ok((id, Err(err))) => {
-                summary.failed += 1;
-                summary.failed_ids.push(id.clone());
-                summary.failure_details.push(format!("{id}: {err}"));
-                if first_error.is_none() {
-                    first_error = Some(err);
-                }
+                summary.report.record(Some(&id), &err);
                 if let Some(progress) = &options.progress {
                     progress(
-                        summary.success + summary.failed + summary.skipped,
-                        summary.total,
+                        summary.report.completed(),
+                        summary.report.total,
                         &crate::progress::failed(&id),
                     );
                 }
             }
             Err(err) => {
-                summary.failed += 1;
-                let batch_err = AppError::Other(format!("KiCad batch task join failed: {err}"));
-                if first_error.is_none() {
-                    first_error = Some(batch_err);
-                }
+                let error = AppError::Other(format!("KiCad batch task join failed: {err}"));
+                summary.report.record(None, &error);
             }
         }
     }
 
-    // A batch that stops early still has to name every component it gave up on:
-    // the first error alone would leave the failed-ids panel showing one id of
-    // many.
-    let stopped_with = |summary: &KicadBatchSummary, first_error: Option<AppError>| {
-        let reason = first_error
-            .map(|error| error.to_string())
-            .unwrap_or_else(|| "KiCad export failed".to_string());
-        if summary.failed_ids.is_empty() {
-            AppError::Other(reason)
-        } else {
-            AppError::Other(format!(
-                "{reason}. Failed IDs: {}",
-                summary.failed_ids.join(", ")
-            ))
-        }
-    };
-
-    if summary.failed > 0 && !options.continue_on_error {
-        return Err(stopped_with(&summary, first_error));
-    }
-    if summary.success == 0 && summary.skipped == 0 {
-        return Err(stopped_with(&summary, first_error));
+    if (summary.report.failed() > 0 && !options.continue_on_error)
+        || summary.report.success + summary.report.skipped == 0
+    {
+        return Err(summary.report.stopped());
     }
 
     Ok(summary)
@@ -396,6 +361,15 @@ async fn export_one_kicad_component(
 
     let started = Instant::now();
     let mut component_data = api.get_component_data(lcsc_id).await?;
+    // A model is optional in a library, but a model-only job would write
+    // nothing and leave a checkpoint that blocks a later retry.
+    if options.targets_model_3d()
+        && !options.targets_symbol()
+        && !options.targets_footprint()
+        && component_data.model_3d.is_none()
+    {
+        return Err(AppError::MissingModelUuid);
+    }
     timings.component_fetch = started.elapsed();
 
     let started = Instant::now();
@@ -779,6 +753,73 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&output);
+    }
+
+    #[tokio::test]
+    async fn parallel_failures_survive_both_continue_and_stop_without_blaming_skipped_ids() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let output = std::env::temp_dir().join(format!("seex_kicad_failures_{stamp}"));
+        let mut options = KicadBatchOptions {
+            // Two invalid inputs fail before fetching. A checkpoint covers C2040.
+            ids: vec!["C2040".into(), "invalid-A".into(), "invalid-B".into()],
+            library: KicadLibraryOptions {
+                output: output.clone(),
+                library_name: Some("failure_test".into()),
+                symbol_lib: None,
+                footprint_lib: None,
+                model_lib: None,
+            },
+            export: KicadExportOptions {
+                symbol: true,
+                footprint: false,
+                model_3d: false,
+                full: false,
+                force: false,
+                kicad_version: KicadVersion::V6,
+                models: Default::default(),
+            },
+            english_metadata: false,
+            parallel: 2,
+            continue_on_error: true,
+            append: true,
+            progress: None,
+        };
+        let manager = LibraryManager::from_options(&options.library).unwrap();
+        manager.create_directories().unwrap();
+        fs::write(manager.get_symbol_lib_path(), "(kicad_symbol_lib)").unwrap();
+        let path = kicad_checkpoint_path(manager.lib_name(), &output, &options.export);
+        append_checkpoint(&path, "C2040").unwrap();
+        let continued = export_kicad_batch(options.clone()).await.unwrap().report;
+        options.continue_on_error = false;
+        let error = export_kicad_batch(options).await.unwrap_err();
+        let stopped = BatchReport::from_error(3, error);
+        let checkpoint = load_checkpoint(&path).unwrap();
+        let _ = fs::remove_dir_all(&output);
+        assert_eq!(checkpoint, HashSet::from(["C2040".to_string()]));
+        for report in [continued, stopped] {
+            assert_eq!(
+                (
+                    report.total,
+                    report.success,
+                    report.skipped,
+                    report.failed()
+                ),
+                (3, 0, 1, 2)
+            );
+            assert_eq!(
+                report.failed_ids().collect::<HashSet<_>>(),
+                HashSet::from(["invalid-A", "invalid-B"])
+            );
+            assert!(
+                report
+                    .failures
+                    .iter()
+                    .all(|f| f.kind == crate::export_report::FailureKind::InvalidId)
+            );
+        }
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub struct MonitorState {
     pub export_altium_path: String,
     pub export_kicad_path: String,
     pub export_cadence_path: String,
-    pub export_last_result: Option<String>,
+    pub export_last_result: Option<Arc<crate::exporter::ExportResult>>,
     pub export_running: bool,
     pub export_progress: Option<ExportProgressState>,
     pub export_mode: String,

@@ -4,6 +4,9 @@ pub type Result<T> = std::result::Result<T, AppError>;
 
 #[derive(Debug, Error)]
 pub enum AppError {
+    #[error("{0}")]
+    Batch(Box<crate::export_report::BatchReport>),
+
     #[error("request failed: {0}")]
     Request(#[from] reqwest::Error),
 

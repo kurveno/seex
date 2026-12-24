@@ -13,6 +13,7 @@ mod cli;
 mod config;
 mod easyeda;
 mod error;
+mod export_report;
 mod exporter;
 mod extract;
 mod kicad;
