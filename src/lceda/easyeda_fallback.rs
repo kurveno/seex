@@ -1,11 +1,11 @@
 use serde_json::{Value, json};
 
 use crate::easyeda::{ComponentData, EasyedaApi, EePad, FootprintImporter, SymbolImporter};
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::lceda::models::SearchItem;
 
-const SYMBOL_PREFIX: &str = "easyeda-symbol:";
-const FOOTPRINT_PREFIX: &str = "easyeda-footprint:";
+pub(super) const SYMBOL_PREFIX: &str = "easyeda-symbol:";
+pub(super) const FOOTPRINT_PREFIX: &str = "easyeda-footprint:";
 const STEP_PREFIX: &str = "easyeda-step:";
 const EASYEDA_PX_TO_LCEDA_UNIT: f64 = 10.0;
 
@@ -35,18 +35,20 @@ pub(crate) async fn component_detail(uuid: &str) -> Result<Value> {
     let data = EasyedaApi::new().get_component_data(lcsc_id).await?;
     match kind {
         "easyeda-symbol" => Ok(symbol_payload_from_component(&data)),
-        "easyeda-footprint" => Ok(footprint_payload_from_component(&data)),
+        "easyeda-footprint" => footprint_payload_from_component(&data),
         _ => Err(crate::error::AppError::InvalidResponse(format!(
             "invalid EasyEDA fallback uuid: {uuid}"
         ))),
     }
 }
 
+fn step_id(data: &ComponentData) -> Option<String> {
+    let uuid = data.model_3d.as_ref()?.uuid.trim();
+    (!uuid.is_empty()).then(|| format!("{STEP_PREFIX}{uuid}"))
+}
+
 fn search_item_from_component(data: &ComponentData) -> SearchItem {
-    let model_uuid = data
-        .model_3d
-        .as_ref()
-        .map(|model| format!("{STEP_PREFIX}{}", model.uuid));
+    let model_uuid = step_id(data);
     let model_title = data
         .model_3d
         .as_ref()
@@ -297,29 +299,41 @@ fn push_symbol_point_row(
     ]));
 }
 
-fn footprint_payload_from_component(data: &ComponentData) -> Value {
+pub(super) async fn model_by_lcsc_id(id: &str) -> Result<Value> {
+    let data = EasyedaApi::new().get_component_data(id).await?;
+    model_payload(&data).ok_or(AppError::MissingModelUuid)
+}
+
+fn model_payload(data: &ComponentData) -> Option<Value> {
+    let model = data.model_3d.as_ref()?;
+    Some(json!({
+        "title": model.title,
+        "uri": step_id(data)?,
+        // Preserve the model rotation when attaching it to an LCEDA footprint.
+        "transform": format!("0,0,0,{},0,0,0,0,0", model.rotation_z),
+    }))
+}
+
+fn footprint_payload_from_component(data: &ComponentData) -> Result<Value> {
     let rows = fallback_footprint_rows(data);
-    let mut model_3d = Value::Null;
-    if let Some(model) = &data.model_3d {
-        model_3d = json!({
-            "title": model.title,
-            "uri": format!("{STEP_PREFIX}{}", model.uuid),
-            // "<size x>,<size y>,<size z>,<rot z>,...": only the rotation is needed to place the
-            // model, and it has to survive into the rebuilt lceda payload.
-            "transform": format!("0,0,0,{},0,0,0,0,0", model.rotation_z),
-        });
+    // A DOCTYPE by itself would produce a successful but empty PcbLib.
+    if rows.len() <= 1 {
+        return Err(AppError::InvalidResponse(format!(
+            "no usable EasyEDA footprint for {}",
+            data.lcsc_id
+        )));
     }
 
-    json!({
+    Ok(json!({
         "result": {
             "display_title": data.title,
             "title": data.title,
             "description": data.description,
             "package": data.title,
             "dataStr": rows_to_data_str(rows),
-            "model_3d": model_3d,
+            "model_3d": model_payload(data),
         }
-    })
+    }))
 }
 
 fn fallback_footprint_rows(data: &ComponentData) -> Vec<Value> {
@@ -608,7 +622,7 @@ mod tests {
     #[test]
     fn footprint_payload_contains_shifted_pad_row() {
         let data = sample_component_data();
-        let payload = footprint_payload_from_component(&data);
+        let payload = footprint_payload_from_component(&data).unwrap();
         let data_str = payload["result"]["dataStr"].as_str().unwrap();
         let rows = parse_data_str_rows(data_str);
         let pad_row = rows
@@ -634,6 +648,32 @@ mod tests {
         assert_eq!(
             payload["result"]["model_3d"]["uri"].as_str(),
             Some("easyeda-step:model-uuid")
+        );
+    }
+
+    #[test]
+    fn a_missing_footprint_does_not_hide_a_usable_step_model() {
+        let mut data = sample_component_data();
+        data.package_detail.clear();
+        data.model_3d.as_mut().unwrap().rotation_z = 90.0;
+        assert!(footprint_payload_from_component(&data).is_err());
+        let model = model_payload(&data).unwrap();
+        assert_eq!(model["uri"], "easyeda-step:model-uuid");
+        assert_eq!(model["transform"], "0,0,0,90,0,0,0,0,0");
+    }
+
+    #[test]
+    fn a_blank_model_id_does_not_suppress_the_footprint() {
+        let mut data = sample_component_data();
+        data.model_3d.as_mut().unwrap().uuid = "  ".into();
+        let footprint = footprint_payload_from_component(&data).unwrap();
+        assert!(footprint["result"]["model_3d"].is_null());
+        assert!(search_item_from_component(&data).model_seed().is_none());
+        assert!(
+            footprint["result"]["dataStr"]
+                .as_str()
+                .unwrap()
+                .contains("pad_1")
         );
     }
 

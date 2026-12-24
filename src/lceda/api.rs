@@ -67,6 +67,8 @@ impl LcedaClient {
                 model_uuid: attrs
                     .get("3D Model")
                     .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|uuid| !uuid.is_empty())
                     .map(ToOwned::to_owned),
                 raw: raw.clone(),
             });
@@ -93,9 +95,65 @@ impl LcedaClient {
         self.get_json(url.as_str()).await
     }
 
+    pub async fn footprint_for_pcblib(&self, item: &SearchItem) -> Result<Value> {
+        let uuid = item
+            .footprint_uuid()
+            .ok_or(AppError::MissingSymbolOrFootprint)?;
+        let mut footprint = self.component_detail(&uuid).await?;
+        self.recover_footprint_model(item, &uuid, &mut footprint)
+            .await;
+        Ok(footprint)
+    }
+
+    async fn recover_footprint_model(&self, item: &SearchItem, uuid: &str, footprint: &mut Value) {
+        // A fallback footprint already includes the result of the EasyEDA model lookup.
+        if !easyeda_fallback::is_easyeda_uuid(uuid)
+            && item.model_seed().is_none()
+            && footprint_model_uri(&footprint).is_none()
+            && let Some(id) = item.fallback_id()
+            && let Some(result) = footprint.get_mut("result").and_then(Value::as_object_mut)
+        {
+            match easyeda_fallback::model_by_lcsc_id(&id).await {
+                Ok(model) => {
+                    result.insert("model_3d".into(), model);
+                }
+                Err(err) => log::debug!("No optional STEP model for {id}: {err}"),
+            }
+        }
+    }
+
+    /// A symbol can still be exported if its optional footprint link is unavailable.
+    pub async fn footprint_for_schlib(&self, item: &SearchItem) -> Option<Value> {
+        let uuid = item.footprint_uuid()?;
+        match self.component_detail(&uuid).await {
+            Ok(data) => Some(data),
+            Err(err) => {
+                log::warn!(
+                    "Could not link footprint for {}: {err}",
+                    item.display_name()
+                );
+                None
+            }
+        }
+    }
+
     pub async fn get_model_uuid(&self, item: &SearchItem) -> Result<String> {
-        let Some(seed_uuid) = item.model_uuid.as_deref() else {
-            return Err(AppError::MissingModelUuid);
+        let Some(seed_uuid) = item.model_seed() else {
+            // STEP-only exports have no footprint payload in hand. Prefer the native
+            // footprint's model, then ask EasyEDA for the model independently of its pads.
+            if let Some(uuid) = item.footprint_uuid()
+                && !easyeda_fallback::is_easyeda_uuid(&uuid)
+                && let Ok(data) = self.component_detail(&uuid).await
+                && let Some(uri) = footprint_model_uri(&data)
+            {
+                return Ok(uri.to_owned());
+            }
+            let id = item.fallback_id().ok_or(AppError::MissingModelUuid)?;
+            let model = easyeda_fallback::model_by_lcsc_id(&id).await?;
+            return model["uri"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(AppError::MissingModelUuid);
         };
         if easyeda_fallback::is_easyeda_step_uuid(seed_uuid) {
             return Ok(seed_uuid.to_string());
@@ -106,10 +164,11 @@ impl LcedaClient {
             .get("code")
             .and_then(Value::as_i64)
             .unwrap_or_default();
-        if code == 0 {
-            if let Some(model_uuid) = nested_string(&detail, &["result", "3d_model_uuid"]) {
-                return Ok(model_uuid);
-            }
+        if code == 0
+            && let Some(model_uuid) = nested_string(&detail, &["result", "3d_model_uuid"])
+            && !model_uuid.trim().is_empty()
+        {
+            return Ok(model_uuid.trim().to_owned());
         }
 
         Ok(seed_uuid.to_string())
@@ -183,6 +242,13 @@ impl LcedaClient {
     }
 }
 
+pub(crate) fn footprint_model_uri(data: &Value) -> Option<&str> {
+    data["result"]["model_3d"]["uri"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
 fn should_retry_request_error(error: &reqwest::Error) -> bool {
     error.is_timeout() || error.is_connect() || error.status().is_some_and(is_retryable_status)
 }
@@ -229,7 +295,7 @@ fn find_exact_lcsc_id_match<'a>(keyword: &str, items: &'a [SearchItem]) -> Optio
     })
 }
 
-fn is_lcsc_id_keyword(keyword: &str) -> bool {
+pub(super) fn is_lcsc_id_keyword(keyword: &str) -> bool {
     let trimmed = keyword.trim();
     let Some(digits) = trimmed
         .strip_prefix('C')
@@ -256,6 +322,37 @@ mod tests {
     use reqwest::StatusCode;
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn blank_footprint_model_uris_are_missing() {
+        for uri in [json!("  "), json!(""), json!(null)] {
+            let footprint = json!({"result":{"model_3d":{"uri":uri}}});
+            assert_eq!(super::footprint_model_uri(&footprint), None);
+        }
+        let footprint = json!({"result":{"model_3d":{"uri":" native-model "}}});
+        assert_eq!(super::footprint_model_uri(&footprint), Some("native-model"));
+    }
+
+    #[tokio::test]
+    async fn absent_part_identifiers_leave_model_optional_for_pcblib() {
+        let client = super::LcedaClient::new();
+        let mut part = item(1, "No ID", "");
+        part.model_uuid = Some("  ".into());
+        let mut footprint = json!({"result":{"dataStr":"footprint rows"}});
+        client
+            .recover_footprint_model(&part, "native", &mut footprint)
+            .await;
+        assert_eq!(footprint, json!({"result":{"dataStr":"footprint rows"}}));
+        assert!(matches!(
+            client.get_model_uuid(&part).await,
+            Err(super::AppError::MissingModelUuid)
+        ));
+        assert!(client.footprint_for_schlib(&part).await.is_none());
+        assert!(matches!(
+            client.footprint_for_pcblib(&part).await,
+            Err(super::AppError::MissingSymbolOrFootprint)
+        ));
+    }
 
     #[test]
     fn selects_exact_lcsc_id_match_for_default_index() {

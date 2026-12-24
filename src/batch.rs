@@ -966,13 +966,10 @@ async fn prepare_merged_component(
         .unwrap_or_else(|| id.clone());
     let component_name_base = merged_base_name(item.display_name(), &id).to_string();
 
-    let footprint_data = if targets.pcblib || item.footprint_uuid().is_some() {
-        let footprint_uuid = item
-            .footprint_uuid()
-            .ok_or(AppError::MissingSymbolOrFootprint)?;
-        Some(client.component_detail(&footprint_uuid).await?)
+    let footprint_data = if targets.pcblib {
+        Some(client.footprint_for_pcblib(&item).await?)
     } else {
-        None
+        client.footprint_for_schlib(&item).await
     };
     let footprint_name_base = footprint_data
         .as_ref()
@@ -1114,8 +1111,11 @@ async fn build_named_merged_component(
             &named.item,
             &symbol_data,
             &named.component_name,
-            Some(&named.footprint_name),
-            Some(merged_pcblib_file),
+            named
+                .footprint_data
+                .as_ref()
+                .map(|_| named.footprint_name.as_str()),
+            named.footprint_data.as_ref().map(|_| merged_pcblib_file),
             named.english_metadata.as_ref(),
             color_bgr(schematic_stroke_color),
             fill_bgr(schematic_fill_color),

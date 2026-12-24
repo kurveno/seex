@@ -14,7 +14,7 @@ use crate::altium::schlib::{
     build_component_from_payload_with_metadata_and_color, write_schlib,
 };
 use crate::error::{AppError, Result};
-use crate::lceda::{LcedaClient, SearchItem};
+use crate::lceda::{LcedaClient, SearchItem, footprint_model_uri, is_easyeda_step_uuid};
 use crate::lcsc::{LcscClient, LcscProduct};
 use crate::metadata::ResolvedMetadata;
 use crate::step_model::ModelCleanup;
@@ -159,23 +159,18 @@ static PLACEMENT_SLOTS: Semaphore = Semaphore::const_new(PLACEMENT_CONCURRENCY);
 /// The model ids worth trying for a footprint, most specific first.
 pub(crate) fn step_model_candidates(item: &SearchItem, footprint_data: &Value) -> Vec<String> {
     let mut model_candidates = Vec::new();
-    if let Some(model_uuid) = nested_string(footprint_data, &["result", "model_3d", "uri"])
-        .filter(|uuid| !uuid.trim().is_empty())
-    {
-        model_candidates.push(model_uuid);
+    if let Some(uri) = footprint_model_uri(footprint_data) {
+        model_candidates.push(uri.to_owned());
     }
-    if let Some(model_uuid) = item
-        .model_uuid
-        .clone()
-        .filter(|uuid| !uuid.trim().is_empty())
-    {
-        if !model_candidates
+    if let Some(seed) = item.model_seed()
+        && !model_candidates
             .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&model_uuid))
-        {
-            model_candidates.push(model_uuid);
-        }
+            .any(|uri| uri.eq_ignore_ascii_case(seed))
+    {
+        model_candidates.push(seed.to_owned());
     }
+    // When only the footprint was missing, keep the original LCEDA model first.
+    model_candidates.sort_by_key(|id| is_easyeda_step_uuid(id));
     model_candidates
 }
 
@@ -193,15 +188,17 @@ pub(crate) async fn load_placed_step_for_pcblib(
     models: &ModelCleanup,
 ) -> Option<ModelData> {
     let mut candidates = model_candidates.to_vec();
-    if item.model_uuid.is_some() {
-        if let Ok(model_uuid) = client.get_model_uuid(item).await {
-            if !candidates
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&model_uuid))
-            {
-                candidates.push(model_uuid);
-            }
-        }
+    if item.model_seed().is_some()
+        && let Ok(model_uuid) = client.get_model_uuid(item).await
+        && !candidates
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&model_uuid))
+    {
+        let index = candidates
+            .iter()
+            .position(|id| is_easyeda_step_uuid(id))
+            .unwrap_or(candidates.len());
+        candidates.insert(index, model_uuid);
     }
 
     for model_uuid in candidates {
@@ -323,10 +320,7 @@ pub async fn build_pcblib_library_for_item(
     footprint_name: &str,
     models: &ModelCleanup,
 ) -> Result<PcbLibrary> {
-    let footprint_uuid = item
-        .footprint_uuid()
-        .ok_or(AppError::MissingSymbolOrFootprint)?;
-    let footprint_data = client.component_detail(&footprint_uuid).await?;
+    let footprint_data = client.footprint_for_pcblib(item).await?;
     build_pcblib_library_from_detail(client, item, &footprint_data, footprint_name, models).await
 }
 
@@ -377,10 +371,7 @@ pub async fn export_pcblib(
     models: &ModelCleanup,
 ) -> Result<PathBuf> {
     fs::create_dir_all(out_dir)?;
-    let footprint_uuid = item
-        .footprint_uuid()
-        .ok_or(AppError::MissingSymbolOrFootprint)?;
-    let footprint_data = client.component_detail(&footprint_uuid).await?;
+    let footprint_data = client.footprint_for_pcblib(item).await?;
     let footprint_name = resolved_footprint_name(item, &footprint_data);
     let out_file = out_dir.join(format!("{}.PcbLib", sanitize_filename(&footprint_name)));
     if out_file.exists() && !force {
@@ -424,8 +415,7 @@ pub async fn export_schlib_with_options(
     }
 
     let (footprint_model_name, footprint_library_file) =
-        if let Some(footprint_uuid) = item.footprint_uuid() {
-            let footprint_data = client.component_detail(&footprint_uuid).await?;
+        if let Some(footprint_data) = client.footprint_for_schlib(item).await {
             let footprint_name = resolved_footprint_name(item, &footprint_data);
             (
                 Some(footprint_name.clone()),
@@ -469,14 +459,16 @@ pub async fn export_bundle(
     let mut exported = export_easyeda_sources(client, item, out_dir, force).await?;
     let base = sanitize_filename(item.display_name());
 
-    let mut resolved_model_uuid = None;
+    let resolved_model_uuid = match client.get_model_uuid(item).await {
+        Ok(uuid) => Some(uuid),
+        Err(_) if item.model_seed().is_none() => None,
+        Err(err) => return Err(err),
+    };
     let mut step_file = None;
-    if item.model_uuid.is_some() {
-        let model_uuid = client.get_model_uuid(item).await?;
-        resolved_model_uuid = Some(model_uuid.clone());
+    if let Some(model_uuid) = resolved_model_uuid.as_deref() {
         let path = out_dir.join(item.choose_step_filename());
         if force || !path.exists() {
-            let content = client.download_step_bytes(&model_uuid).await?;
+            let content = client.download_step_bytes(model_uuid).await?;
             fs::write(&path, crate::step_model::place_step_on_board(&content))?;
         }
         step_file = Some(path.clone());
@@ -563,6 +555,33 @@ fn first_non_empty<const N: usize>(candidates: [Option<String>; N]) -> Option<St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_recovered_footprint_keeps_the_original_model_first() {
+        let mut item = SearchItem {
+            index: 1,
+            display_title: String::new(),
+            title: String::new(),
+            manufacturer: String::new(),
+            model_uuid: Some("native".into()),
+            raw: json!({"product_code":"C2040"}),
+        };
+        let footprint = json!({"result":{"model_3d":{"uri":"easyeda-step:backup"}}});
+        assert_eq!(
+            step_model_candidates(&item, &footprint),
+            ["native", "easyeda-step:backup"]
+        );
+        item.model_uuid = Some(" ".into());
+        assert_eq!(
+            step_model_candidates(&item, &footprint),
+            ["easyeda-step:backup"]
+        );
+        item.model_uuid = Some("easyeda-step:backup".into());
+        assert_eq!(
+            step_model_candidates(&item, &footprint),
+            ["easyeda-step:backup"]
+        );
+    }
 
     #[test]
     fn resolves_manufacturer_part_formula_comment() {
