@@ -13,6 +13,11 @@ use crate::util::{nested_string, value_to_string};
 const RAW_PER_DXP_UNIT: f64 = 100_000.0;
 const GRID_UNITS: f64 = 10.0;
 const PIN_LENGTH_UNITS: f64 = 20.0;
+/// Altium pin text is shown at the library's 10 pt text size. A pin number
+/// wider than the pin line gets a longer pin rather than smaller text.
+const PIN_TEXT_CHAR_WIDTH_UNITS: f64 = 8.0;
+const PIN_LENGTH_STEP_UNITS: f64 = 10.0;
+const PIN_TEXT_CLEARANCE_UNITS: f64 = 2.0;
 pub(super) const BORDER_BGR: i32 = SYMBOL_BGR;
 pub(super) const FILL_BGR: i32 = 0xE0FFFF;
 pub(super) const SYMBOL_BGR: i32 = 0x68380B;
@@ -151,6 +156,7 @@ fn build_component(payload: &Value, component_name: &str) -> Result<Component> {
                 color_bgr: SYMBOL_BGR,
             });
         }
+        fit_pin_lengths(&mut component.pins);
         return Ok(component);
     }
 
@@ -207,8 +213,39 @@ fn build_component(payload: &Value, component_name: &str) -> Result<Component> {
             color_bgr: SYMBOL_BGR,
         });
     }
+    fit_pin_lengths(&mut component.pins);
 
     Ok(component)
+}
+
+/// Extend pins whose number is wider than the pin line, keeping the body-side
+/// attachment fixed. Altium stores the body-side end as the pin location and
+/// draws the pin outward from there, so only `length_raw` changes.
+fn fit_pin_lengths(pins: &mut [Pin]) {
+    let Some(longest_number) = pins
+        .iter()
+        .filter(|pin| pin.show_designator)
+        .map(|pin| pin.designator.trim().chars().count())
+        .max()
+    else {
+        return;
+    };
+    if longest_number == 0 {
+        return;
+    }
+    let text_width = longest_number as f64 * PIN_TEXT_CHAR_WIDTH_UNITS;
+    let minimum_length = ((text_width + 2.0 * PIN_TEXT_CLEARANCE_UNITS) / PIN_LENGTH_STEP_UNITS)
+        .ceil()
+        * PIN_LENGTH_STEP_UNITS;
+    let minimum_raw = raw_from_symbol_units(minimum_length);
+    if minimum_raw <= raw_from_symbol_units(PIN_LENGTH_UNITS) {
+        return;
+    }
+    for pin in pins {
+        if pin.length_raw < minimum_raw {
+            pin.length_raw = minimum_raw;
+        }
+    }
 }
 
 pub(super) fn parse_easyeda_rows(payload: &Value) -> Result<Vec<Vec<Value>>> {

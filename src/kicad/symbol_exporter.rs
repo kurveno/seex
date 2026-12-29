@@ -3,6 +3,14 @@ use crate::error::Result;
 use crate::kicad::converter::Converter;
 use crate::kicad::symbol::*;
 
+/// Pin text is always the KiCad default 1.27 mm. A pin number wider than its
+/// pin stub crosses the body edge and the pin name, so those pins get a longer
+/// stub instead of smaller text. KiCad's stroke font measures up to about 0.7
+/// of the nominal text size per alphanumeric glyph; 0.8 adds margin.
+const PIN_TEXT_CHAR_WIDTH_MM: f64 = 0.80 * 1.27;
+const PIN_LENGTH_STEP_MM: f64 = 2.54;
+const PIN_TEXT_CLEARANCE_MM: f64 = 0.25;
+
 pub struct SymbolExporter {
     version: KicadVersion,
     converter: Converter,
@@ -26,10 +34,61 @@ impl SymbolExporter {
     }
 
     pub fn export(&self, symbol: &KiSymbol) -> Result<String> {
+        let symbol = self.fit_pin_lengths(symbol);
         match self.version {
-            KicadVersion::V6 => self.export_v6(symbol),
-            KicadVersion::V5 => self.export_v5(symbol),
+            KicadVersion::V6 => self.export_v6(&symbol),
+            KicadVersion::V5 => self.export_v5(&symbol),
         }
+    }
+
+    /// KiCad centers the pin number on the pin line. If the number is wider
+    /// than the pin, it spills over the body edge and pin name. Extend the
+    /// pin stub enough to keep the complete number clear of the body, using
+    /// the same minimum length for every pin on the symbol so the pins stay
+    /// aligned.
+    fn fit_pin_lengths(&self, symbol: &KiSymbol) -> KiSymbol {
+        let longest_number = symbol
+            .pins
+            .iter()
+            .chain(symbol.units.iter().flat_map(|unit| unit.pins.iter()))
+            .map(|pin| pin.number.trim().chars().count())
+            .max()
+            .unwrap_or(0);
+        if longest_number == 0 {
+            return symbol.clone();
+        }
+        let text_width = longest_number as f64 * PIN_TEXT_CHAR_WIDTH_MM;
+        let minimum_length = ((text_width + 2.0 * PIN_TEXT_CLEARANCE_MM) / PIN_LENGTH_STEP_MM)
+            .ceil()
+            * PIN_LENGTH_STEP_MM;
+        if minimum_length <= PIN_LENGTH_STEP_MM {
+            return symbol.clone();
+        }
+
+        let mut fitted = symbol.clone();
+        let fit = |pins: &mut [KiPin]| {
+            for pin in pins {
+                let current = self.converter.px_to_mm(pin.length);
+                if current >= minimum_length {
+                    continue;
+                }
+                let added_mm = minimum_length - current;
+                let added_px = added_mm / 0.254;
+                let direction = (((180 + pin.rotation) % 360 + 360) % 360) as f64;
+                let (sin, cos) = direction.to_radians().sin_cos();
+                // The `at` point is the wire end; the body end stays fixed.
+                // `direction` points from the wire end toward the body, so
+                // moving the wire end outwards subtracts that offset.
+                pin.pos_x -= added_px * cos;
+                pin.pos_y -= added_px * sin;
+                pin.length += added_px;
+            }
+        };
+        fit(&mut fitted.pins);
+        for unit in &mut fitted.units {
+            fit(&mut unit.pins);
+        }
+        fitted
     }
 
     fn export_v6(&self, symbol: &KiSymbol) -> Result<String> {
@@ -615,5 +674,110 @@ mod tests {
             polylines: Vec::new(),
             texts: Vec::new(),
         }
+    }
+
+    #[test]
+    fn long_pin_numbers_grow_the_stub_without_moving_the_body_end() {
+        let exporter = SymbolExporter::new(KicadVersion::V6);
+        let symbol = KiSymbol {
+            name: "USB-C".to_string(),
+            reference: "J".to_string(),
+            value: "USB-C".to_string(),
+            description: String::new(),
+            footprint: String::new(),
+            datasheet: String::new(),
+            manufacturer: String::new(),
+            lcsc_id: String::new(),
+            jlc_id: String::new(),
+            units: Vec::new(),
+            pins: vec![
+                KiPin {
+                    number: "B1A12".to_string(),
+                    name: "GND".to_string(),
+                    pin_type: PinType::Passive,
+                    style: PinStyle::Line,
+                    pos_x: -50.0,
+                    pos_y: -50.0,
+                    rotation: 180,
+                    length: 10.0,
+                },
+                KiPin {
+                    number: "1".to_string(),
+                    name: "SHELL".to_string(),
+                    pin_type: PinType::Passive,
+                    style: PinStyle::Line,
+                    pos_x: 40.0,
+                    pos_y: 0.0,
+                    rotation: 0,
+                    length: 10.0,
+                },
+            ],
+            rectangles: Vec::new(),
+            circles: Vec::new(),
+            arcs: Vec::new(),
+            polylines: Vec::new(),
+            texts: Vec::new(),
+        };
+
+        let fitted = exporter.fit_pin_lengths(&symbol);
+        // 5-character pin numbers need a 7.62 mm stub at the default 1.27 mm
+        // text size. The connection point moves outward while the body-side end
+        // stays at the original position.
+        assert_eq!(fitted.pins[0].length, 30.0);
+        assert_eq!((fitted.pins[0].pos_x, fitted.pins[0].pos_y), (-70.0, -50.0));
+        assert_eq!(
+            fitted.pins[0].pos_x + fitted.pins[0].length,
+            symbol.pins[0].pos_x + symbol.pins[0].length
+        );
+        assert_eq!(fitted.pins[1].length, 30.0);
+        assert!((fitted.pins[1].pos_x - 60.0).abs() < 1e-9);
+        assert!(fitted.pins[1].pos_y.abs() < 1e-9);
+        assert_eq!(
+            fitted.pins[1].pos_x - fitted.pins[1].length,
+            symbol.pins[1].pos_x - symbol.pins[1].length
+        );
+
+        let output = exporter.export(&symbol).unwrap();
+        assert!(output.contains("(length 7.62)"));
+        assert!(output.contains("(number \"B1A12\" (effects (font (size 1.27 1.27))))"));
+    }
+
+    #[test]
+    fn pin_numbers_fit_to_the_next_pin_length_step() {
+        let exporter = SymbolExporter::new(KicadVersion::V6);
+        let make_symbol = |number: &str| KiSymbol {
+            name: "TEST".to_string(),
+            reference: "U".to_string(),
+            value: "TEST".to_string(),
+            description: String::new(),
+            footprint: String::new(),
+            datasheet: String::new(),
+            manufacturer: String::new(),
+            lcsc_id: String::new(),
+            jlc_id: String::new(),
+            units: Vec::new(),
+            pins: vec![KiPin {
+                number: number.to_string(),
+                name: "P".to_string(),
+                pin_type: PinType::Passive,
+                style: PinStyle::Line,
+                pos_x: -50.0,
+                pos_y: 0.0,
+                rotation: 180,
+                length: 10.0,
+            }],
+            rectangles: Vec::new(),
+            circles: Vec::new(),
+            arcs: Vec::new(),
+            polylines: Vec::new(),
+            texts: Vec::new(),
+        };
+
+        let ordinary = exporter.fit_pin_lengths(&make_symbol("14"));
+        assert_eq!(ordinary.pins[0].length, 10.0);
+
+        let four_chars = exporter.fit_pin_lengths(&make_symbol("A4B9"));
+        assert_eq!(four_chars.pins[0].length, 20.0);
+        assert_eq!(four_chars.pins[0].pos_x, -60.0);
     }
 }

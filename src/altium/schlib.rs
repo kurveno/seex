@@ -21,6 +21,11 @@ const BODY_LINE_WIDTH_INDEX: i32 = 1;
 const GRAPHIC_LINE_WIDTH_INDEX: i32 = 1;
 const PIN_LENGTH_UNITS: f64 = 20.0;
 const MIN_INDUCTOR_PIN_LENGTH_UNITS: f64 = 10.0;
+/// Altium displays pin text at the library's 10 pt text size. A wide pin
+/// number needs a longer pin so it does not cross the body outline or pin name.
+const PIN_TEXT_CHAR_WIDTH_UNITS: f64 = 8.0;
+const PIN_LENGTH_STEP_UNITS: f64 = 10.0;
+const PIN_TEXT_CLEARANCE_UNITS: f64 = 2.0;
 /// How far a pin's body-side end may sit past the drawing before the pin counts as
 /// stopping short of the body. Real gaps are whole grid units, rounding noise is not.
 const PIN_ATTACH_TOLERANCE_UNITS: f64 = 0.01;
@@ -454,6 +459,7 @@ fn build_component(
                     owner_part_display_mode: 0,
                 });
             }
+            fit_pin_lengths(&mut component.pins);
             add_metadata_implementation(&mut component, metadata);
             return Ok(component);
         }
@@ -629,8 +635,39 @@ fn build_component(
         }
     }
 
+    fit_pin_lengths(&mut component.pins);
     add_metadata_implementation(&mut component, metadata);
     Ok(component)
+}
+
+/// Extend pins whose number is wider than the pin line, keeping the body-side
+/// attachment fixed. Altium stores the body-side end as the pin location and
+/// draws the pin outward from there, so only `length_raw` changes.
+fn fit_pin_lengths(pins: &mut [Pin]) {
+    let Some(longest_number) = pins
+        .iter()
+        .filter(|pin| pin.show_designator)
+        .map(|pin| pin.display_designator.trim().chars().count())
+        .max()
+    else {
+        return;
+    };
+    if longest_number == 0 {
+        return;
+    }
+    let text_width = longest_number as f64 * PIN_TEXT_CHAR_WIDTH_UNITS;
+    let minimum_length = ((text_width + 2.0 * PIN_TEXT_CLEARANCE_UNITS) / PIN_LENGTH_STEP_UNITS)
+        .ceil()
+        * PIN_LENGTH_STEP_UNITS;
+    let minimum_raw = common::raw_from_symbol_units(minimum_length);
+    if minimum_raw <= common::raw_from_symbol_units(PIN_LENGTH_UNITS) {
+        return;
+    }
+    for pin in pins {
+        if pin.length_raw < minimum_raw {
+            pin.length_raw = minimum_raw;
+        }
+    }
 }
 
 fn add_metadata_implementation(component: &mut Component, metadata: &SchlibMetadata) {
@@ -2315,6 +2352,43 @@ mod tests {
         assert!(pin_1.show_designator);
         assert_eq!(pin_1.name, "A");
         assert_eq!(pin_1.display_designator, "1");
+    }
+
+    #[test]
+    fn wide_pin_numbers_extend_the_pin_without_moving_the_body_attachment() {
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","SYMBOL","1.1"]
+["PART","USB.1",{"BBOX":[-50,-50,50,50]}]
+["RECT","body",-40,-40,40,40,0,0,0,"st1",0]
+["PIN","p1",1,null,-60,-30,10,0,null,0,0,1]
+["ATTR","p1n","p1","NAME","GND",false,true,-55,-30,0,"st3",0]
+["ATTR","p1d","p1","NUMBER","A1B12",false,true,-60,-30,0,"st4",0]"#}});
+
+        let component = build_component_from_payload(&payload, "TEST/USB").unwrap();
+        let pin = &component.pins[0];
+
+        // The body-side anchor is unchanged, while the pin extends far enough
+        // for the 5-character pin number at the normal 10 pt Altium text size.
+        assert_eq!(pin.location.x_raw, common::raw_from_symbol_units(-40.0));
+        assert_eq!(pin.location.y_raw, common::raw_from_symbol_units(-30.0));
+        assert_eq!(pin.length_raw, common::raw_from_symbol_units(50.0));
+        assert_eq!(pin.display_designator, "A1B12");
+    }
+
+    #[test]
+    fn generated_box_layout_also_fits_wide_pin_numbers() {
+        let payload = json!({"result": {"dataStr": r#"["DOCTYPE","SYMBOL","1.1"]
+["PART","USB.1",{"BBOX":[-50,-50,50,50]}]
+["PIN","p1",1,null,-60,-30,10,0,null,0,0,1]
+["ATTR","p1n","p1","NAME","GND",false,true,-55,-30,0,"st3",0]
+["ATTR","p1d","p1","NUMBER","A1B12",false,true,-60,-30,0,"st4",0]"#}});
+
+        let component = build_component_from_payload(&payload, "TEST/USB").unwrap();
+        assert_eq!(component.pins.len(), 1);
+        assert_eq!(
+            component.pins[0].length_raw,
+            common::raw_from_symbol_units(50.0)
+        );
+        assert_eq!(component.pins[0].display_designator, "A1B12");
     }
 
     #[test]
