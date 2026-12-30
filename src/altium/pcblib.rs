@@ -1304,8 +1304,11 @@ fn encode_ansi_lossy(text: &str) -> Vec<u8> {
 }
 
 fn requires_utf8_parameter(text: &str) -> bool {
-    let (_, _, had_errors) = WINDOWS_1252.encode(text);
-    had_errors
+    // The ANSI fallback is interpreted with the user's local code page. A
+    // character such as ± or µ is valid Windows-1252 but becomes a lead byte
+    // under GBK and corrupts the text after it. Emit the UTF-8 companion for
+    // every non-ASCII value so Altium always has an unambiguous copy.
+    !text.is_ascii()
 }
 
 fn encode_utf8_parameter_value(text: &str) -> String {
@@ -1620,5 +1623,15 @@ mod tests {
         assert!(compound.open_stream(&format!("/{first_key}/Data")).is_ok());
         assert!(compound.open_stream(&format!("/{second_key}/Data")).is_ok());
         fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn windows_1252_symbols_still_get_a_utf8_companion() {
+        for value in ["±0.2%", "50µVp-p"] {
+            let mut params = Params::default();
+            params.push("TEXT", value);
+            let encoded = params.as_string();
+            assert!(encoded.contains("|%UTF8%TEXT="), "{encoded}");
+        }
     }
 }

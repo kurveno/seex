@@ -788,8 +788,11 @@ fn encode_ansi_lossy(text: &str) -> Vec<u8> {
 }
 
 fn requires_utf8_parameter(text: &str) -> bool {
-    let (_, _, had_errors) = WINDOWS_1252.encode(text);
-    had_errors
+    // The ANSI fallback is interpreted with the user's local code page. A
+    // character such as ± or µ is valid Windows-1252 but becomes a lead byte
+    // under GBK and corrupts the text after it. Emit the UTF-8 companion for
+    // every non-ASCII value so Altium always has an unambiguous copy.
+    !text.is_ascii()
 }
 
 fn encode_utf8_parameter_value(text: &str) -> String {
@@ -1167,6 +1170,47 @@ mod tests {
                 .any(|window| window == gbk_bytes.as_ref())
         );
 
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn writes_utf8_companion_for_cp1252_symbols_that_are_not_gbk() {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("export_schlib_cp1252_{timestamp}.SchLib"));
+        let metadata = SchlibMetadata {
+            parameters: vec![
+                SchlibParameter {
+                    name: "Tolerance".to_string(),
+                    value: "±0.2%".to_string(),
+                },
+                SchlibParameter {
+                    name: "Noise".to_string(),
+                    value: "50µVp-p".to_string(),
+                },
+            ],
+            ..SchlibMetadata::default()
+        };
+
+        write_schlib_from_payload_with_metadata(&sample_payload(), "TEST", &metadata, &path)
+            .unwrap();
+        let file = File::open(&path).unwrap();
+        let mut compound = cfb::CompoundFile::open(file).unwrap();
+        let mut data_stream = compound.open_stream("/TEST/Data").unwrap();
+        let mut data = Vec::new();
+        use std::io::Read;
+        data_stream.read_to_end(&mut data).unwrap();
+
+        assert!(
+            data.windows(b"|%UTF8%TEXT=\xc2\xb10.2%|".len())
+                .any(|window| window == b"|%UTF8%TEXT=\xc2\xb10.2%|")
+        );
+        assert!(
+            data.windows(b"|%UTF8%TEXT=50\xc2\xb5Vp-p|".len())
+                .any(|window| window == b"|%UTF8%TEXT=50\xc2\xb5Vp-p|")
+        );
         fs::remove_file(path).ok();
     }
 }
