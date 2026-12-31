@@ -119,6 +119,12 @@ impl Failure {
             detail: error.to_string(),
         }
     }
+
+    /// The full local diagnostic for the failure. UI callers should not include this
+    /// in externally shared issue drafts because it may contain paths or URLs.
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
 }
 
 #[derive(Clone, Debug, Default)]

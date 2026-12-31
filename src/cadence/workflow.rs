@@ -94,6 +94,10 @@ impl CadenceExportOptions {
     pub fn targets_model_3d(&self) -> bool {
         self.model_3d || self.full
     }
+
+    pub fn has_non_3d_target(&self) -> bool {
+        self.targets_symbol() || self.targets_footprint()
+    }
 }
 
 #[derive(Clone)]
@@ -1984,22 +1988,40 @@ async fn generate_component(
             Some(_) if !owner => ModelOutcome::Shared,
             Some(_) if model_path.exists() && !options.force => ModelOutcome::Skipped,
             Some(info) => {
-                let downloaded = api.download_3d_step(&info.uuid).await?;
-                let plain = if options.keep_model_logo {
-                    None
-                } else {
-                    plain_model(&downloaded).map(|(clean, _)| clean)
+                let downloaded = match api.download_3d_step(&info.uuid).await {
+                    Ok(downloaded) => Some(downloaded),
+                    Err(error) if options.has_non_3d_target() => {
+                        notes.push(format!(
+                            "3D model {} is unavailable. The requested library data was exported without it.",
+                            info.title
+                        ));
+                        log::warn!(
+                            "{lcsc_id}: 3D model {} unavailable, continuing with the requested library data: {error}",
+                            info.title
+                        );
+                        None
+                    }
+                    Err(error) => return Err(error),
                 };
-                logo_removed = plain.is_some();
-                if layout.routes_models() && !model_dir.exists() {
-                    notes.push(format!(
-                        "3D folder {} was created; add it to Allegro's STEPPATH",
-                        model_dir.display()
-                    ));
+                if let Some(downloaded) = downloaded {
+                    let plain = if options.keep_model_logo {
+                        None
+                    } else {
+                        plain_model(&downloaded).map(|(clean, _)| clean)
+                    };
+                    logo_removed = plain.is_some();
+                    if layout.routes_models() && !model_dir.exists() {
+                        notes.push(format!(
+                            "3D folder {} was created; add it to Allegro's STEPPATH",
+                            model_dir.display()
+                        ));
+                    }
+                    fs::create_dir_all(&model_dir)?;
+                    fs::write(&model_path, plain.as_deref().unwrap_or(&downloaded))?;
+                    ModelOutcome::Written
+                } else {
+                    ModelOutcome::Missing
                 }
-                fs::create_dir_all(&model_dir)?;
-                fs::write(&model_path, plain.as_deref().unwrap_or(&downloaded))?;
-                ModelOutcome::Written
             }
         });
     }
@@ -2959,6 +2981,25 @@ mod tests {
         };
         let err = validate_options(&options).unwrap_err().to_string();
         assert!(err.contains("at least one Cadence export target"));
+    }
+
+    #[test]
+    fn a_missing_model_is_optional_when_symbol_or_footprint_is_requested() {
+        let options = CadenceExportOptions {
+            symbol: false,
+            footprint: false,
+            model_3d: true,
+            full: false,
+            ..CadenceExportOptions::default()
+        };
+        assert!(!options.has_non_3d_target());
+        assert!(
+            CadenceExportOptions {
+                full: true,
+                ..options
+            }
+            .has_non_3d_target()
+        );
     }
 
     #[test]

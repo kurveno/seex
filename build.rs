@@ -98,9 +98,49 @@ fn write_macos_icns(tree: &resvg::usvg::Tree, out_dir: &std::path::Path) {
         .arg(&icns_path)
         .status()
         .expect("failed to run iconutil for the macOS app icon");
-    assert!(
-        status.success(),
-        "iconutil could not build the macOS app icon"
-    );
+    if !status.success() {
+        println!(
+            "cargo:warning=iconutil rejected the generated iconset; packing its PNGs directly"
+        );
+        write_icns_from_pngs(&iconset, &icns_path).expect("failed to pack the macOS app icon PNGs");
+    }
     let _ = fs::remove_dir_all(&iconset);
+}
+
+/// Pack PNG-backed ICNS chunks when `iconutil` is unavailable or rejects the
+/// iconset. This keeps release builds usable on macOS hosts where `iconutil`
+/// fails validation even though the generated PNGs are valid.
+#[cfg(target_os = "macos")]
+fn write_icns_from_pngs(
+    iconset: &std::path::Path,
+    icns_path: &std::path::Path,
+) -> std::io::Result<()> {
+    let icons = [
+        (*b"icp4", "icon_16x16.png"),
+        (*b"icp5", "icon_32x32.png"),
+        (*b"icp6", "icon_32x32@2x.png"),
+        (*b"ic07", "icon_128x128.png"),
+        (*b"ic08", "icon_256x256.png"),
+        (*b"ic09", "icon_512x512.png"),
+        (*b"ic10", "icon_512x512@2x.png"),
+    ];
+    let mut chunks = Vec::new();
+    for (kind, name) in icons {
+        let png = fs::read(iconset.join(name))?;
+        let chunk_size = u32::try_from(png.len() + 8)
+            .expect("macOS icon PNG chunk is too large")
+            .to_be_bytes();
+        chunks.extend_from_slice(&kind);
+        chunks.extend_from_slice(&chunk_size);
+        chunks.extend_from_slice(&png);
+    }
+
+    let total_size = u32::try_from(chunks.len() + 8)
+        .expect("macOS icon is too large")
+        .to_be_bytes();
+    let mut icns = Vec::with_capacity(chunks.len() + 8);
+    icns.extend_from_slice(b"icns");
+    icns.extend_from_slice(&total_size);
+    icns.extend_from_slice(&chunks);
+    fs::write(icns_path, icns)
 }

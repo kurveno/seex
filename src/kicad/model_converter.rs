@@ -118,6 +118,12 @@ pub async fn convert_3d_model(
             log::debug!("Wrote STEP model: {}", model_name);
             Ok(ModelExportStatus::Written)
         }
+        Err(error) if args.has_non_3d_target() => {
+            log::warn!(
+                "{lcsc_id}: 3D model unavailable, continuing with the requested library data: {error}"
+            );
+            Ok(ModelExportStatus::Missing)
+        }
         Err(e) => Err(e),
     }
 }

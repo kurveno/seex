@@ -396,20 +396,22 @@ async fn export_one_kicad_component(
     if options.targets_model_3d() {
         let started = Instant::now();
         let record = lceda_transform_record(lceda, lcsc_id).await;
-        model = Some(
-            convert_3d_model(
-                options,
-                api,
-                &component_data,
-                manager,
-                lcsc_id,
-                model_status,
-                &mut placement,
-                &pads,
-                record,
-            )
-            .await?,
-        );
+        let model_status_result = convert_3d_model(
+            options,
+            api,
+            &component_data,
+            manager,
+            lcsc_id,
+            model_status,
+            &mut placement,
+            &pads,
+            record,
+        )
+        .await?;
+        if model_status_result == ModelExportStatus::Missing {
+            component_data.model_3d = None;
+        }
+        model = Some(model_status_result);
         timings.model_3d = started.elapsed();
     }
     if options.targets_footprint() {
@@ -633,6 +635,23 @@ mod tests {
 
         let err = validate_targets(&export).unwrap_err().to_string();
         assert!(err.contains("at least one KiCad export target"));
+    }
+
+    #[test]
+    fn a_missing_model_is_optional_when_symbol_or_footprint_is_requested() {
+        let options = |symbol, footprint, model_3d| KicadExportOptions {
+            symbol,
+            footprint,
+            model_3d,
+            full: false,
+            force: false,
+            kicad_version: KicadVersion::V6,
+            models: Default::default(),
+        };
+
+        assert!(options(true, false, true).has_non_3d_target());
+        assert!(options(false, true, true).has_non_3d_target());
+        assert!(!options(false, false, true).has_non_3d_target());
     }
 
     #[test]

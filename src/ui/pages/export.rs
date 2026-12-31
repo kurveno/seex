@@ -234,8 +234,11 @@ impl SeexUi {
             rows = rows.child(
                 div().flex().items_center().w_full().gap(px(10.0)).flex_shrink_0()
                     .child(components::chip(failure.id.clone().unwrap_or_else(|| locale::t("Export", "导出").into()), accent))
-                    .child(div().flex_1().min_w(px(0.0)).text_size(px(SMALL)).text_color(theme::text_color())
-                        .child(guidance(failure.kind, locale::lang())))
+                    .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(2.0))
+                        .child(div().text_size(px(SMALL)).text_color(theme::text_color())
+                            .child(guidance(failure.kind, locale::lang())))
+                        .child(div().text_size(px(SMALL - 2.0)).text_color(theme::muted())
+                            .child(failure.detail().to_string())))
                     .child(components::hint(button.flex_shrink_0(),
                         locale::t("Review the ID, target, mode, version and message on GitHub. Logs and paths stay local.",
                             "在 GitHub 核对编号、导出目标、模式、版本和提示。日志和路径仅保留在本地。"),
@@ -439,6 +442,25 @@ impl SeexUi {
                 ));
             }
             body = body.child(metric_row);
+            if result.models_missing > 0 {
+                let message = match locale::lang() {
+                    Lang::En if result.models_missing == 1 => {
+                        "One part has no 3D model in this export.".to_string()
+                    }
+                    Lang::En => format!(
+                        "{} parts have no 3D model in this export.",
+                        result.models_missing
+                    ),
+                    Lang::Zh => format!("{} 个元件未包含 3D 模型。", result.models_missing),
+                };
+                body = body.child(
+                    div()
+                        .w_full()
+                        .text_size(px(SMALL))
+                        .text_color(theme::muted())
+                        .child(message),
+                );
+            }
             if let Some(error) = &report.error {
                 body = body.child(
                     div()
@@ -1368,6 +1390,7 @@ mod tests {
             output_path: "/Users/test".into(),
             elapsed: "1s".into(),
             models_with_logo: Vec::new(),
+            models_missing: 0,
         };
         for lang in [Lang::En, Lang::Zh] {
             let url = issue_url(&result, &result.report.failures[1], lang);

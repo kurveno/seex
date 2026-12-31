@@ -67,6 +67,7 @@ pub struct ExportResult {
     pub report: BatchReport,
     pub output_path: String,
     pub models_with_logo: Vec<String>,
+    pub models_missing: usize,
 }
 
 pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
@@ -88,7 +89,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
         } else {
             None
         };
-        let result: Result<(String, BatchReport)> = (|| {
+        let result: Result<(String, BatchReport, usize)> = (|| {
             if let Some(path) = &input_path {
                 write_ids_file(path, &req.ids)?;
             }
@@ -122,6 +123,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                     Ok((
                         format_cadence_summary(&req, &summary, started_at.elapsed()),
                         summary.report,
+                        summary.models_missing,
                     ))
                 });
             }
@@ -146,7 +148,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                         message.push_str(&note);
                     }
                 }
-                Ok((message, summary.report))
+                Ok((message, summary.report, summary.models.missing))
             })
         })();
 
@@ -154,9 +156,9 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
             let _ = fs::remove_file(path);
         }
 
-        let (mut message, report) = result.unwrap_or_else(|error| {
+        let (mut message, report, models_missing) = result.unwrap_or_else(|error| {
             let report = BatchReport::from_error(req.ids.len(), error);
-            (format_error(&req, &report, started_at.elapsed()), report)
+            (format_error(&req, &report, started_at.elapsed()), report, 0)
         });
         if exports_models(&req) {
             for line in models.summary_lines() {
@@ -175,6 +177,7 @@ pub fn spawn_export(state: Arc<Mutex<MonitorState>>, req: ExportRequest) {
                 elapsed: format_duration(started_at.elapsed()),
                 report,
                 models_with_logo: models.parts_with_logo(),
+                models_missing,
             }));
             s.add_debug_log(message);
         }
@@ -239,7 +242,7 @@ fn run_altium_api(
     started_at: Instant,
     progress: ExportProgressCallback,
     models: &Arc<ModelCleanup>,
-) -> Result<(String, BatchReport)> {
+) -> Result<(String, BatchReport, usize)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -253,6 +256,7 @@ fn run_altium_api(
         Ok((
             format_altium_summary(req, &summary, started_at.elapsed()),
             summary.report,
+            0,
         ))
     })
 }
@@ -262,7 +266,7 @@ fn run_altium_3d_api(
     state: &Arc<Mutex<MonitorState>>,
     started_at: Instant,
     models: &Arc<ModelCleanup>,
-) -> Result<(String, BatchReport)> {
+) -> Result<(String, BatchReport, usize)> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -307,7 +311,7 @@ fn run_altium_3d_api(
         lines.push("Targets: 3D".into());
         lines.push(format!("Output directory: {}", output.display()));
         lines.push(format!("Parallel: {parallel}"));
-        Ok((lines.join("\n"), report))
+        Ok((lines.join("\n"), report, 0))
     })
 }
 

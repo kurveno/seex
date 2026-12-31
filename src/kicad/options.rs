@@ -28,6 +28,10 @@ impl KicadExportOptions {
     pub fn targets_model_3d(&self) -> bool {
         self.model_3d || self.full
     }
+
+    pub fn has_non_3d_target(&self) -> bool {
+        self.targets_symbol() || self.targets_footprint()
+    }
 }
 
 #[derive(Debug, Clone)]

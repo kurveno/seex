@@ -625,7 +625,7 @@ impl EasyedaApi {
             match result {
                 Ok(Ok(bytes)) => return Ok(bytes),
                 Ok(Err(error)) => {
-                    if attempt == STEP_DOWNLOAD_ATTEMPTS {
+                    if attempt == STEP_DOWNLOAD_ATTEMPTS || !should_retry_step_error(&error) {
                         return Err(error);
                     }
                     log::warn!("Failed to download {} model, retrying...", model_type);
@@ -813,6 +813,18 @@ fn should_retry_app_error(error: &AppError) -> bool {
     }
 }
 
+fn should_retry_step_error(error: &AppError) -> bool {
+    !matches!(
+        error,
+        AppError::Easyeda(EasyedaError::HttpStatus {
+            status,
+            message,
+            ..
+        }) if *status == StatusCode::NOT_FOUND
+            || (*status == StatusCode::FORBIDDEN && !is_upstream_block_status(*status, message))
+    )
+}
+
 fn is_retryable_status(status: StatusCode) -> bool {
     matches!(status.as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504)
 }
@@ -983,6 +995,29 @@ mod tests {
             retry_delay_for_error(&error, 1),
             Duration::from_millis(UPSTREAM_BLOCK_RETRY_DELAY_MS * 2)
         );
+    }
+
+    #[test]
+    fn missing_step_objects_are_not_retried_but_upstream_blocks_are() {
+        let missing = AppError::Easyeda(EasyedaError::HttpStatus {
+            lcsc_id: "dfdf46944675457db68e05429af41ac0".to_string(),
+            status: StatusCode::NOT_FOUND,
+            message: "Failed to download STEP: NoSuchKey".to_string(),
+        });
+        let denied = AppError::Easyeda(EasyedaError::HttpStatus {
+            lcsc_id: "dfdf46944675457db68e05429af41ac0".to_string(),
+            status: StatusCode::FORBIDDEN,
+            message: "Failed to download STEP: AccessDenied".to_string(),
+        });
+        let blocked = AppError::Easyeda(EasyedaError::HttpStatus {
+            lcsc_id: "C1".to_string(),
+            status: StatusCode::FORBIDDEN,
+            message: "upstream returned an HTML error page".to_string(),
+        });
+
+        assert!(!should_retry_step_error(&missing));
+        assert!(!should_retry_step_error(&denied));
+        assert!(should_retry_step_error(&blocked));
     }
 }
 
